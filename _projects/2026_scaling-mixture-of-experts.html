@@ -451,7 +451,8 @@ subtitle: From μP to the Maximally Scale-Stable Parameterization
   /* citation block */
   .refs.bibsec { margin-top: 2.2rem; padding-top: 0; border-top: 0; }
   .bib { position: relative; }
-  .bib pre { margin: 0; padding: 0.85rem 1rem; background: rgba(61, 64, 91, 0.06); border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; line-height: 1.5; color: var(--ink); }
+  .bib pre { margin: 0; padding: 0.85rem 1rem; background: transparent; border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; line-height: 1.5; color: var(--ink); }
+  .post .bib code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
   .bibcopy { position: absolute; top: 0.5rem; right: 0.5rem; appearance: none; font: 600 0.72rem var(--sans); color: var(--navy); background: var(--cream); border: 1.2px solid var(--rule); border-radius: 999px; padding: 0.2rem 0.7rem; cursor: pointer; transition: border-color 0.15s ease; }
   .bibcopy:hover { border-color: var(--navy); }
   .bibcopy:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
@@ -468,6 +469,7 @@ subtitle: From μP to the Maximally Scale-Stable Parameterization
     <nav class="actions" aria-label="Links">
       <a class="action" href="https://arxiv.org/abs/2605.14200" target="_blank" rel="noopener">Paper</a>
       <a class="action" href="https://github.com/vankadara-lab/mssp-moe" target="_blank" rel="noopener">Code</a>
+      <a class="action" href="#citation">Cite</a>
     </nav>
     <p class="note">This post accompanies our NeurIPS 2026 paper <a href="https://arxiv.org/abs/2605.14200" target="_blank" rel="noopener">How to Scale Mixture-of-Experts</a>, joint work with Moritz Haas, Luke Hayward, Sebastian Bordt, and Alessandro Breccia. For practitioners, the section <a href="#practice">Using MSSP in practice</a> later in this post is a step-by-step guide to applying MSSP.</p>
   </header>
