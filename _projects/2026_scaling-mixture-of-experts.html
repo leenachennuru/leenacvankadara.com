@@ -1,0 +1,1446 @@
+---
+layout: null
+title: How to Scale Mixture-of-Experts
+subtitle: From μP to the Maximally Scale-Stable Parameterization
+---
+{% raw %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How to Scale Mixture-of-Experts</title>
+<meta name="description" content="From μP to the maximally scale-stable parameterization">
+<meta property="og:type" content="article">
+<meta property="og:title" content="How to Scale Mixture-of-Experts">
+<meta property="og:description" content="From μP to the maximally scale-stable parameterization">
+<link rel="icon" type="image/png" href="/libs/icon.png">
+<style>:root { color-scheme: light; } [hidden]:not([hidden=until-found i]) { display: none !important; }</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Layout: one reading column on the poster's cream, figures cut from the poster, wide figures break out of the column.
+     Single look by choice: the poster's palette (cream ground, brown / coral / navy), no dark variant. */
+  :root {
+    --cream: #ECE3D0;      /* poster ground */
+    --tint: #EAD5C0;       /* the poster's highlighted box */
+    --ink: #22253A;        /* body text */
+    --navy: #3D405B;       /* many large experts, titles, key question */
+    --coral: #E07A5F;      /* many fine-grained experts, MoE axes, vanishing contributions */
+    --brown: #884221;      /* few large experts, key phrases */
+    --light: #F4EBDC;      /* text on navy */
+    --muted: #5E5A5C;      /* captions */
+    --rule: rgba(61, 64, 91, 0.28);
+    --serif: "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", P052, Georgia, serif;
+    --sans: "Helvetica Neue", Helvetica, Inter, Arial, sans-serif;
+    --col: 44rem;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--cream);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 17px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection { background: rgba(224, 122, 95, 0.3); }
+  a { color: var(--brown); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; border-radius: 2px; }
+  i { font-style: italic; }
+  sub, sup { font-size: 0.72em; line-height: 0; }
+
+  .page {
+    max-width: var(--col);
+    margin: 0 auto;
+    padding-block: clamp(2.5rem, 7vw, 4.5rem) clamp(3rem, 7vw, 5rem);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    box-sizing: content-box;
+  }
+
+  /* ---------- header ---------- */
+  .venue { margin: 0 0 1.1rem; font-size: 0.74rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brown); }
+  h1 {
+    margin: 0;
+    font-family: var(--serif);
+    font-weight: 700;
+    font-size: clamp(2.1rem, 5.6vw, 3.1rem);
+    line-height: 1.08;
+    color: var(--navy);
+    text-wrap: balance;
+  }
+  .subtitle { margin: 0.45rem 0 0; font-family: var(--serif); font-size: clamp(1.15rem, 2.8vw, 1.45rem); line-height: 1.3; color: var(--navy); text-wrap: balance; }
+  .byline { margin: 1.2rem 0 0; font-size: 0.93rem; color: var(--muted); }
+  .byline strong { color: var(--ink); font-weight: 600; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.55rem; margin: 1.3rem 0 0; }
+  .action {
+    display: inline-flex; align-items: center; gap: 0.45rem;
+    padding: 0.42rem 0.95rem; border: 1.5px solid var(--navy); border-radius: 999px;
+    font-size: 0.88rem; font-weight: 600; color: var(--navy); text-decoration: none;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .action:hover { background: var(--navy); color: var(--light); }
+  .note { margin: 1.4rem 0 0; font-size: 0.92rem; line-height: 1.6; color: var(--muted); }
+
+  /* ---------- TL;DR: the poster's left bar ---------- */
+  .lede { margin: 1.9rem 0 0; }
+  .lede b.runin { color: var(--navy); margin-right: 0.25em; }
+  .lede .hk { color: var(--brown); }
+  .lede + .tldr { margin-top: 1.5rem; }
+  .tldr {
+    margin: 2.2rem 0 0;
+    padding: 1.2rem 1.5rem 1.3rem;
+    background: var(--navy);
+    color: var(--light);
+    border-radius: 6px;
+  }
+  .tldr .lab { display: block; margin: 0 0 0.6rem; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.14em; color: var(--coral); }
+  .tldr ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.45rem; }
+  .tldr li { font-size: 1.04rem; line-height: 1.5; }
+  .tldr li::marker { color: var(--coral); }
+  .tldr b { color: var(--coral); font-weight: 700; }
+  @media (max-width: 640px) { .tldr { padding: 1rem 1.1rem 1.1rem; } }
+
+  /* ---------- sections: the poster's panel titles and box legends ---------- */
+  h2 {
+    margin: 3.6rem 0 1.1rem;
+    font-family: var(--sans);
+    font-size: 1.08rem;
+    font-weight: 700;
+    line-height: 1.35;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 5px;
+    color: var(--ink);
+    text-wrap: balance;
+  }
+  h3 {
+    display: flex; align-items: center; gap: 0.75rem;
+    margin: 2.3rem 0 0.9rem;
+    font-size: 0.74rem; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase;
+    color: var(--brown);
+  }
+  h3::before, h3::after { content: ""; flex: 1 1 0; height: 1.5px; background: currentColor; opacity: 0.55; }
+  h3::before { flex: 0 0 1.2rem; }
+  h3.navy { color: var(--navy); }
+  h3.coral { color: var(--coral); }
+  h3 u { text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+
+  p { margin: 0 0 1.05rem; }
+  .lead { font-size: 1.06rem; }
+  .post p strong { color: var(--brown); font-weight: 700; }
+  .k { color: var(--brown); font-weight: 700; }
+  .ax { color: var(--coral); font-style: italic; }
+  .k.fine { color: var(--coral); }
+  .k.large { color: var(--navy); }
+
+  .post p.def {
+    margin: 1.1rem 0 1.3rem;
+    padding: 0.1rem 0 0.15rem 1.1rem;
+    border-left: 2.5px solid var(--navy);
+    font-family: var(--serif); font-style: italic; font-size: 1.13rem; line-height: 1.55;
+    color: var(--navy);
+  }
+  .post p.def strong { font-style: normal; font-family: var(--sans); font-weight: 700; font-size: 0.93em; color: var(--navy); }
+  .defn { margin: 0.2rem 0 1.1rem; padding-left: 1.5rem; }
+  .defn li { margin: 0 0 0.5rem; font-family: var(--serif); font-style: italic; font-size: 1.1rem; line-height: 1.55; }
+  .defn li::marker { color: var(--brown); }
+  .defn strong { font-style: normal; font-family: var(--sans); font-weight: 700; color: var(--brown); font-size: 0.95em; }
+
+  /* pills, as on the poster */
+  .pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.4rem 0 1.2rem; align-items: center; }
+  .pill {
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+    min-width: 6.5rem; padding: 0.32rem 0.9rem 0.36rem;
+    border: 1.6px solid var(--navy); border-radius: 999px;
+    font-size: 0.95rem; line-height: 1.2; text-align: center; color: var(--ink);
+  }
+  .pill small { font-size: 0.78rem; color: var(--muted); }
+  .pill.c { border-color: var(--coral); }
+  .pill.c i { color: var(--coral); }
+  .pills .sep { width: 1.5px; height: 2.2rem; background: var(--rule); margin: 0 0.2rem; }
+  .pill.opt { flex-direction: row; gap: 0.4rem; min-width: 0; }
+  .pill.opt b { font-weight: 700; }
+
+  /* the three canonical paths */
+  .paths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin: 0.4rem 0 1.3rem; }
+  .path { border: 1.8px solid var(--c); border-radius: 12px; padding: 0.75rem 0.9rem 0.85rem; text-align: center; min-width: 0; }
+  .path .nm { display: block; font-weight: 700; color: var(--c); font-size: 1rem; line-height: 1.3; }
+  .path .mx { display: block; margin: 0.3rem 0 0.35rem; font-size: 0.98rem; white-space: nowrap; }
+  .path .ds { display: block; font-size: 0.86rem; line-height: 1.45; color: var(--muted); }
+  .p-few { --c: var(--brown); }
+  .p-fine { --c: var(--coral); }
+  .p-large { --c: var(--navy); border-width: 2.4px; }
+  .p-sparse { --c: var(--coral); }
+  .post code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.84em; background: rgba(61, 64, 91, 0.08); padding: 0.05em 0.3em; border-radius: 4px; overflow-wrap: anywhere; }
+  .p-mid { --c: var(--muted); }
+  .p-none { --c: var(--muted); border-style: dashed; }
+  .paths.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 640px) { .paths.two { grid-template-columns: 1fr; } }
+  .tentblk .paths { margin-bottom: 0; }
+  figure.depthfig { margin: 0.6rem 0 1.4rem; }
+  figure.depthfig img { display: block; width: 100%; height: auto; }
+  @media (max-width: 640px) { .paths { grid-template-columns: 1fr; } .path .mx { white-space: normal; } }
+  /* path cards double as the controls of Figure 3 */
+  .paths.pick .path { appearance: none; font: inherit; color: inherit; background: transparent; cursor: pointer; border-width: 1.8px; transition: background 0.2s ease, box-shadow 0.2s ease; }
+  .paths.pick .path:hover { background: color-mix(in srgb, var(--c) 6%, transparent); }
+  .paths.pick .path.on { background: color-mix(in srgb, var(--c) 13%, transparent); box-shadow: 0 0 0 1.2px var(--c); }
+  .paths.pick .path:focus-visible { outline: 2px solid var(--coral); outline-offset: 3px; }
+  .pfhit { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; margin: 0; background: transparent; cursor: pointer; }
+  .pfhit:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+
+  /* numbered desiderata, discs as on the poster */
+  .des { list-style: none; margin: 0.4rem 0 1.2rem; padding: 0; display: grid; gap: 0.85rem; }
+  .des li { display: grid; grid-template-columns: 2.55rem minmax(0, 1fr); gap: 0.7rem; align-items: start; }
+  .mulab { font-style: normal; font-family: var(--sans); display: inline-flex; align-items: center; justify-content: center; height: 1.55rem; padding: 0 0.5rem; border-radius: 999px; background: var(--navy); color: var(--light); font-size: 0.8rem; font-weight: 700; line-height: 1; white-space: nowrap; margin-top: 0.12rem; }
+  .mulab.sm { height: 1.2rem; padding: 0 0.4rem; font-size: 0.7rem; margin-top: 0; vertical-align: 0.08em; }
+  .disc {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.55rem; height: 1.55rem; border-radius: 50%;
+    background: var(--navy); color: var(--light); font-size: 0.85rem; font-weight: 700; line-height: 1;
+    margin-top: 0.12rem;
+  }
+  .discs { display: inline-flex; gap: 0.18rem; vertical-align: -0.12em; line-height: 1; }
+  .discs .disc { width: 1.1rem; height: 1.1rem; font-size: 0.68rem; margin: 0; }
+  .des b { color: var(--ink); }
+
+  /* boxes */
+  .box { border: 1.8px solid var(--c, var(--brown)); border-radius: 12px; padding: 1rem 1.2rem 0.3rem; margin: 1.3rem 0 1.4rem; }
+  .box.tint { background: var(--tint); border-width: 2.4px; --c: var(--coral); }
+  .box.coral { --c: var(--coral); }
+  .box .tag { display: block; margin: 0 0 0.4rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase; color: var(--c, var(--brown)); }
+  .mssp-pill { display: inline-block; margin: 0.1rem 0 0.9rem; padding: 0.4rem 1rem; border: 1.8px solid var(--brown); border-radius: 14px; font-weight: 700; color: var(--brown); }
+
+  .kq {
+    width: min(100%, 44rem);
+    margin: 1.8rem 0 0.5rem;
+    padding: 1.2rem 1.5rem 1.3rem;
+    background: var(--navy);
+    color: var(--light);
+    border-radius: 6px;
+    font-size: 1.16rem;
+    line-height: 1.5;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .kq .lab { color: var(--coral); font-weight: 700; }
+  .kq .disc, .kq .mulab { background: var(--coral); color: var(--navy); }
+  .kq a, .kq a.xref { color: var(--coral); font-weight: 600; text-decoration: underline; text-decoration-color: var(--coral); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+  .kq a:hover, .kq a.xref:hover { color: var(--light); text-decoration-color: var(--light); }
+  .kq b { font-weight: 700; }
+
+  /* figures cut from the poster: cream on cream, no frame */
+  figure { margin: 1.6rem 0 1.9rem; }
+  figure img { display: block; width: 100%; height: auto; max-width: 100%; }
+  figure.wrap { float: right; width: 48%; margin: 0.35rem 0 0.8rem 1.3rem; }
+  figure.wrap figcaption { margin-top: 0.4rem; font-size: 0.8rem; line-height: 1.45; }
+  figure.strip { margin: 0.4rem 0 0.9rem; }
+  .axrow { display: grid; grid-template-columns: 46% minmax(0, 1fr); gap: 1.4rem; align-items: center; margin: 0.3rem 0 0.9rem; }
+  .axrow figure { margin: 0; }
+  .axrow p { margin: 0; }
+  figure.axesfig svg { display: block; width: 100%; height: auto; cursor: pointer; }
+  figure.axesfig figcaption { margin-top: 0.3rem; font-size: 0.8rem; line-height: 1.45; }
+  .axnow { font-weight: 700; }
+  figure.pathsfig { margin: 1rem 0 1.4rem; }
+  .axrow.flip { grid-template-columns: minmax(0, 1fr) 50%; margin: 0.3rem 0 1.2rem; }
+  .axrow figure.pathsfig { margin: 0; }
+  .axrow figure.pathsfig figcaption { margin-top: 0.4rem; font-size: 0.8rem; line-height: 1.45; }
+  .axrow .pfs .lbl { display: none; }
+  .axrow .pfs { min-width: 2.05rem; justify-content: center; padding-left: 0.6rem; padding-right: 0.6rem; }
+  .axrow .pfs .n { opacity: 1; }
+  .pfwrap { position: relative; width: 100%; max-width: 36rem; margin: 0 auto; aspect-ratio: 1.42 / 1; }
+  .pfwrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--cream); }
+  .pfbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.4rem; margin: 0.6rem auto 0; }
+  .pfb, .pfs { appearance: none; font: inherit; cursor: pointer; border: 1.5px solid var(--rule); background: transparent; color: var(--navy); transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease; }
+  .pfb { width: 2.05rem; height: 2.05rem; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+  .pfb svg { width: 0.95rem; height: 0.95rem; }
+  .pfb .ps, .pfb .pl { fill: currentColor; }
+  .pfb .pl { display: none; }
+  .pfb.paused .ps { display: none; }
+  .pfb.paused .pl { display: inline; }
+  .pfs { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.36rem 0.8rem 0.38rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+  .pfs .n { font-variant-numeric: tabular-nums; opacity: 0.6; }
+  .pfb:hover, .pfs:hover { border-color: var(--navy); }
+  .pfs.on { background: var(--navy); border-color: var(--navy); color: var(--light); }
+  .pfs.on .n { opacity: 0.75; }
+  .pfb:focus-visible, .pfs:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+  .panow { font-weight: 700; }
+  @media (max-width: 640px) { .pfs .lbl { display: none; } .pfs { min-width: 2.05rem; justify-content: center; } }
+  @media (max-width: 640px) { .axrow, .axrow.flip { grid-template-columns: 1fr; gap: 1rem; } }
+  #space + figure.strip + figure.wrap + p + h3 { clear: both; }
+  @media (max-width: 640px) { figure.wrap { float: none; width: 100%; margin: 1.2rem 0 1.4rem; } }
+  figure.mid img { max-width: 40rem; margin: 0 auto; }
+  figure.small img { max-width: 34rem; margin: 0 auto; }
+  figure img.sub { max-width: 26rem; margin: 1rem auto 0; }
+  .whyrow { display: flex; align-items: center; gap: 0.9rem; }
+  .whyrow img { min-width: 0; width: 0; height: auto; margin: 0; }
+  .whyrow img.why1 { flex: 656 1 0; } .whyrow img.why2 { flex: 840 1 0; } .whyrow img.why3 { flex: 990 1 0; }
+  @media (max-width: 640px) {
+    .whyrow { flex-direction: column; gap: 1rem; }
+    .whyrow img { flex: none !important; }
+    .whyrow img.why1 { width: min(100%, 20.5rem); } .whyrow img.why2 { width: min(100%, 26.25rem); } .whyrow img.why3 { width: 100%; }
+  }
+  figcaption { max-width: var(--col); margin: 0.7rem auto 0; font-size: 0.85rem; line-height: 1.55; color: var(--muted); }
+  figcaption b { color: var(--ink); font-weight: 700; }
+  .back { margin-top: 0.4rem; font-size: 0.92rem; }
+  .closing { margin-top: 1.4rem; font-family: var(--serif); font-size: 1.28rem; line-height: 1.5; color: var(--navy); text-align: center; text-wrap: balance; }
+
+  .refs { margin-top: 3.4rem; padding-top: 1.2rem; border-top: 1.5px solid var(--rule); }
+  .refs h2 { margin: 0 0 0.8rem; font-size: 0.78rem; text-decoration: none; letter-spacing: 0.13em; color: var(--muted); }
+  .refs ol { margin: 0; padding-left: 1.4rem; font-size: 0.86rem; line-height: 1.55; color: var(--muted); }
+  .refs li { margin-bottom: 0.4rem; }
+  .cite { font-size: 0.74em; vertical-align: super; line-height: 0; text-decoration: none; margin-left: 0.05em; }
+  .cites { color: var(--brown); }
+  .axrow figure.aggfig { margin: 0; }
+  .axrow figure.aggfig img { width: 100%; height: auto; display: block; }
+  .axrow figure.aggfig figcaption { margin-top: 0.4rem; font-size: 0.8rem; line-height: 1.45; }
+  .axrow.aggrow { grid-template-columns: 48% minmax(0, 1fr); }
+  .axrow.aggrow > p { margin: 0; }
+  @media (max-width: 640px) { .axrow.aggrow { grid-template-columns: 1fr; } }
+  /* headline result (paper Figure 1) */
+  figure.headfig { margin: 1.4rem 0 1.6rem; }
+  .duo { display: flex; align-items: center; gap: 0.9rem; }
+  .duo img { width: 0; min-width: 0; height: auto; margin: 0; }
+  .duo img.c { flex: 1894 1 0; } .duo img.l { flex: 1644 1 0; }
+  .duo img.x { flex: 1223 1 0; } .duo img.s { flex: 1224 1 0; }
+  .duo { align-items: flex-start; }
+  .duo .sp { min-width: 0; margin: 0; }
+  .duo .sp img { display: block; width: 100%; height: auto; }
+  .duo .sp.f1 { flex: 1586 1 0; } .duo .sp.f2 { flex: 1710 1 0; }
+  figure.headfig > .sp.f3 { width: 72%; margin: 0.9rem auto 0; }
+  @media (max-width: 640px) { figure.headfig > .sp.f3 { width: 100%; } }
+  .duo .sp.c { flex: 1894 1 0; } .duo .sp.l { flex: 1644 1 0; } .duo .sp.x { flex: 1223 1 0; } .duo .sp.s { flex: 1224 1 0; }
+  .subcap { display: block; margin-top: 0.4rem; font-size: 0.8rem; line-height: 1.4; color: var(--muted); text-align: center; text-wrap: balance; }
+  .subcap b { color: var(--ink); }
+  @media (max-width: 640px) { .duo .sp { width: 100%; flex: none !important; } }
+  .tentblk { position: relative; margin-top: 0.9rem; padding: 1.5rem 0.6rem 0.6rem; border: 1.6px dashed var(--coral); border-radius: 8px; background: rgba(224, 122, 95, 0.07); }
+  .tentblk::before { content: "Tentative"; position: absolute; top: 0.4rem; left: 0.7rem; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--coral); }
+  figure.headfig figcaption b.hl { color: var(--ink); font-weight: 700; }
+  @media (max-width: 640px) { .duo { flex-direction: column; gap: 0.8rem; } .duo img { width: 100%; flex: none !important; } }
+  .axrow figure.sidefig { margin: 0; }
+  .axrow figure.sidefig img { width: 100%; height: auto; display: block; }
+  .axrow figure.sidefig figcaption { margin-top: 0.4rem; font-size: 0.8rem; line-height: 1.45; }
+  .axrow .txt p { margin: 0; }
+  .axrow .txt p + p { margin-top: 1rem; }
+  .axrow.limrow { grid-template-columns: 50% minmax(0, 1fr); margin: 1rem 0 1.6rem; }
+  .axrow.limrow.flip { grid-template-columns: minmax(0, 1fr) 50%; }
+  @media (max-width: 640px) { .axrow.limrow, .axrow.limrow.flip { grid-template-columns: 1fr; } }
+  .floatrow { margin: 1rem 0 1.4rem; }
+  .floatrow::after { content: ""; display: block; clear: both; }
+  .floatrow figure.sidefig { width: 48%; }
+  .floatrow figure.sidefig img { width: 100%; height: auto; display: block; }
+  .floatrow figure.sidefig figcaption { margin-top: 0.4rem; font-size: 0.8rem; line-height: 1.45; }
+  .floatrow figure.sidefig svg { width: 100%; height: auto; display: block; }
+  .floatrow .kq { display: flow-root; }
+  .floatrow figure.fl-right { float: right; margin: 0.35rem 0 0.8rem 1.4rem; }
+  .floatrow figure.fl-left { float: left; margin: 0.35rem 1.4rem 0.8rem 0; }
+  @media (max-width: 640px) { .floatrow figure.sidefig { float: none; width: 100%; margin: 0.6rem 0 1rem; } }
+  /* decomposition animation */
+  figure.whyfig { margin: 1rem 0 1.4rem; }
+  .whywrap { position: relative; width: 100%; aspect-ratio: 1500 / 236; }
+  .whywrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--cream); pointer-events: none; }
+  figure.whyfig figcaption { min-height: 2.9em; }
+  /* Table 1: μP exponents */
+  figure.xtfig { margin: 0.8rem 0 1.4rem; }
+  .xtab-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table.xtab { border-collapse: collapse; width: 100%; font-size: 0.82rem; line-height: 1.35; color: var(--ink); }
+  .xtab th, .xtab td { padding: 0.24rem 0.3rem; text-align: center; white-space: nowrap; font-weight: 400; }
+  .xtab thead tr:first-child th { border-top: 1.6px solid var(--navy); padding-top: 0.45rem; }
+  .xtab thead tr:last-child th { border-bottom: 1.2px solid var(--navy); color: var(--muted); font-size: 0.8rem; font-weight: 600; }
+  .xtab thead th.g, .xtab thead th.q { border-bottom: 1.2px solid var(--navy); vertical-align: bottom; color: var(--muted); font-size: 0.8rem; font-weight: 600; }
+  .xtab th.pth { font-weight: 700; font-size: 0.84rem; color: var(--c); box-shadow: inset 0 -1.5px 0 var(--c); padding-bottom: 0.3rem; }
+  .xtab .xt-few { --c: var(--brown); } .xtab .xt-fine { --c: var(--coral); } .xtab .xt-large { --c: var(--navy); }
+  .xtab tbody th.g { text-align: left; font-weight: 700; color: var(--navy); vertical-align: middle; }
+  .xtab tbody th.q { text-align: left; color: var(--muted); }
+  .xtab tbody tr.gs > * { border-top: 1px solid var(--rule); }
+  .xtab tbody tr:first-child > * { border-top: 0; }
+  .xtab tbody tr:last-child > * { border-bottom: 1.6px solid var(--navy); }
+  .xtab .na { color: var(--muted); }
+  .xtab td.d { color: var(--coral); font-weight: 700; }
+  .xtab sup.tied, .tiedw { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72em; font-style: normal; }
+  .xtab td.d sup.tied { font-weight: 600; }
+  .xtab.gen tbody td, .xtab.gen thead th { padding-left: 0.55rem; padding-right: 0.55rem; }
+  .xtab.gen tbody td { white-space: nowrap; line-height: 1.45; padding-top: 0.4rem; padding-bottom: 0.4rem; }
+  .xtab sup.tied sub { font-size: 0.9em; }
+  .xtab td.d .mu { display: block; color: var(--muted); font-weight: 400; font-size: 0.86em; margin-top: 0.05rem; }
+  .xtab tbody td:nth-last-child(3n), .xtab thead tr:last-child > th:nth-last-child(3n) { padding-left: 0.75rem; }
+  .xtab .ss { display: inline-flex; flex-direction: column; vertical-align: 0.62em; font-size: 0.72em; line-height: 1.05; margin-left: 0.06em; text-align: left; }
+  /* Figure 5: effective and propagating updates (talk animation) */
+  figure.updfig { margin: 0.6rem 0 1.3rem; }
+  .upwrap { position: relative; width: 100%; aspect-ratio: 1054 / 558; }
+  .upwrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--cream); pointer-events: none; }
+  figure.updfig figcaption { min-height: 2.9em; }
+  .des figure.updfig.wrapR { float: right; width: 58%; margin: 0.15rem 0 0.5rem 1.1rem; }
+  .des figure.updfig.wrapR figcaption { margin-top: 0.35rem; font-size: 0.8rem; line-height: 1.45; min-height: 4.4em; }
+  .des .dbody { min-width: 0; }
+  .des .dbody::after { content: ""; display: block; clear: both; }
+  @media (max-width: 640px) { .des figure.updfig.wrapR { float: none; width: 100%; margin: 0.4rem 0 0.8rem; } }
+  .c-eff, figure.updfig figcaption .c-eff { color: var(--coral); }
+  .c-prop, figure.updfig figcaption .c-prop { color: var(--navy); }
+  .cites .cn { text-decoration: none; }
+  .tldr .cites, .tldr .cites .cn { color: var(--coral); }
+  .nw { white-space: nowrap; }
+  .nt { text-transform: none; }
+
+  @media (max-width: 640px) {
+    body { font-size: 16px; }
+    h2 { margin-top: 2.8rem; font-size: 1rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+  /* table of contents: a quiet rail in the left margin on wide screens (after the TL;DR), a collapsed list otherwise */
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  .post h2, .post h3 { scroll-margin-top: 1.4rem; }
+  .toc { display: none; }
+  .toc ol { list-style: none; margin: 0; padding: 0; }
+  .toc li { margin: 0; }
+  .toc a { position: relative; display: block; padding: 0.32rem 0 0.32rem 1.45rem; font-family: var(--serif); font-size: 0.95rem; line-height: 1.3; color: var(--muted); opacity: 0.8; text-decoration: none; transition: color 0.2s ease, opacity 0.2s ease; }
+  .toc a::before { content: ""; position: absolute; left: 0; top: 50%; width: 0.95rem; height: 2px; background: var(--coral); transform: scaleX(0); transform-origin: left; transition: transform 0.25s ease; }
+  .toc a:hover { color: var(--navy); opacity: 1; }
+  .toc a.on { color: var(--navy); opacity: 1; }
+  .toc > ol > li > a.on::before { transform: scaleX(1); }
+  .toc ol ol { display: none; margin: 0.05rem 0 0.45rem; }
+  .toc li.open > ol { display: block; }
+  .toc ol ol a { padding: 0.18rem 0 0.18rem 1.45rem; font-family: var(--sans); font-size: 0.76rem; line-height: 1.35; opacity: 0.85; }
+  .toc ol ol a.on { color: var(--coral); opacity: 1; }
+  .toc a:focus-visible, .toc-m a:focus-visible, .toc-m summary:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+  @media (min-width: 1240px) {
+    .toc { display: block; position: fixed; top: 7rem; left: calc(50% - 36rem); width: 11.5rem; max-height: calc(100vh - 9rem); overflow-y: auto; scrollbar-width: none; opacity: 0; visibility: hidden; transition: opacity 0.35s ease, visibility 0.35s; }
+    .toc.show { opacity: 1; visibility: visible; }
+    .toc::-webkit-scrollbar { display: none; }
+    .toc-m { display: none; }
+  }
+  .toc-m { margin: 1.3rem 0 0; }
+  .toc-m summary { cursor: pointer; list-style: none; font-family: var(--serif); font-size: 1rem; color: var(--navy); }
+  .toc-m summary::-webkit-details-marker { display: none; }
+  .toc-m summary::before { content: ""; display: inline-block; width: 0.95rem; height: 1.5px; margin: 0 0.55rem 0.28rem 0; background: var(--coral); vertical-align: middle; }
+  .toc-m ol { margin: 0.45rem 0 0; padding-left: 1.5rem; list-style: none; font-family: var(--serif); font-size: 0.98rem; line-height: 1.75; }
+  .toc-m a { color: var(--muted); text-decoration: none; }
+  .post b.runin { color: var(--navy); margin-right: 0.25em; }
+  .post ul.prac { margin: 0.2rem 0 1.3rem; padding-left: 1.2rem; }
+  .post ul.prac li { margin: 0 0 0.55rem; }
+  .post ul.prac li::marker { color: var(--brown); }
+  .box ol.check { margin: 0.2rem 0 0.8rem; padding-left: 1.3rem; }
+  .box ol.check li { margin: 0 0 0.4rem; }
+  .box ol.check li::marker { color: var(--coral); font-weight: 700; }
+  .tent { background: rgba(224, 122, 95, 0.13); border-bottom: 1.5px dashed var(--coral); padding: 0 0.15em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .tent::before { content: "Tentative"; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--coral); margin-right: 0.4em; vertical-align: 0.12em; }
+  .todo { margin: 0.4rem 0 1.4rem; padding: 0.7rem 1rem 0.75rem; border: 1.6px dashed var(--coral); border-radius: 8px; font-size: 0.9rem; line-height: 1.55; color: var(--ink); background: rgba(224, 122, 95, 0.07); }
+  .todo .lab { display: block; margin-bottom: 0.2rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase; color: var(--coral); }
+  a.xref { color: inherit; text-decoration: underline; text-decoration-color: rgba(136, 66, 33, 0.45); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a.xref:hover { color: var(--brown); text-decoration-color: var(--brown); }
+  figure[id] { scroll-margin-top: 1.4rem; }
+  /* prescription table, formatted as in the practitioner draft */
+  .tblwrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 1.2rem 0 0.6rem; }
+  .tbl { width: 100%; min-width: 40rem; border-collapse: collapse; font-size: 0.86rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
+  .tbl thead th { text-align: left; font-size: 0.8rem; font-weight: 700; color: var(--navy); padding: 0.45rem 0.7rem 0.35rem 0; border-top: 1.6px solid var(--navy); border-bottom: 1.2px solid var(--navy); vertical-align: bottom; }
+  .tbl th .rg { display: block; font-weight: 400; font-size: 0.76rem; color: var(--muted); }
+  .tbl th .rg .ln { display: block; }
+  .tbl td { padding: 0.4rem 0.7rem 0.4rem 0; border-bottom: 1px solid rgba(61, 64, 91, 0.14); vertical-align: top; font-family: var(--serif); font-size: 0.98rem; }
+  .tbl td:first-child { font-family: var(--sans); font-size: 0.84rem; font-weight: 600; white-space: nowrap; }
+  .tbl tr.grp td { padding-top: 0.9rem; font-family: var(--sans); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase; color: var(--brown); border-bottom: 0; }
+  .tbl tbody tr:last-child td { border-bottom: 1.6px solid var(--navy); }
+  .tbl .mssp { color: var(--coral); font-weight: 700; }
+  .tbl .nc, .tbl .nt { text-transform: none; }
+  /* citation block */
+  .refs.bibsec { margin-top: 2.2rem; padding-top: 0; border-top: 0; }
+  .bib { position: relative; }
+  .bib pre { margin: 0; padding: 0.85rem 1rem; background: rgba(61, 64, 91, 0.06); border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; line-height: 1.5; color: var(--ink); }
+  .bibcopy { position: absolute; top: 0.5rem; right: 0.5rem; appearance: none; font: 600 0.72rem var(--sans); color: var(--navy); background: var(--cream); border: 1.2px solid var(--rule); border-radius: 999px; padding: 0.2rem 0.7rem; cursor: pointer; transition: border-color 0.15s ease; }
+  .bibcopy:hover { border-color: var(--navy); }
+  .bibcopy:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main class="page">
+  <nav class="toc" id="toc" aria-label="Contents"><ol id="tocl"></ol></nav>
+  <header>
+    <p class="venue">Blog · NeurIPS 2026 · ICML 2026 <span class="nt">HiLD</span> Workshop (oral)</p>
+    <h1>How to Scale Mixture-of-Experts</h1>
+    <p class="subtitle">From μP to the maximally scale-stable parameterization</p>
+    <p class="byline"><strong>Leena Chennuru Vankadara</strong> and <strong>Moritz Haas</strong> · December 2026 · 20 min read</p>
+    <nav class="actions" aria-label="Links">
+      <a class="action" href="https://arxiv.org/abs/2605.14200" target="_blank" rel="noopener">Paper</a>
+      <a class="action" href="https://github.com/vankadara-lab/mssp-moe" target="_blank" rel="noopener">Code</a>
+    </nav>
+    <p class="note">This post accompanies our NeurIPS 2026 paper <a href="https://arxiv.org/abs/2605.14200" target="_blank" rel="noopener">How to Scale Mixture-of-Experts</a>, joint work with Moritz Haas, Luke Hayward, Sebastian Bordt, and Alessandro Breccia. For practitioners, the section <a href="#practice">Using MSSP in practice</a> later in this post is a step-by-step guide to applying MSSP.</p>
+  </header>
+
+  <p class="lede" id="motivation"><b class="runin">Scaling Mixture of Experts (MoEs) is notoriously hard.</b> Given the substantial resources required to train frontier models, it is paramount that training behaves predictably as models grow — we want large models to train stably, performance to improve reliably, and optimal hyperparameters to transfer across scales. For MoEs, such properties are particularly difficult to achieve. Their training is prone to instabilities, such as loss spikes and routing collapse, which have called for dedicated interventions, such as computing the router in higher precision and adding a router z-loss <span class="cite cites">[<a class="cn" href="#r-switch">1</a>, <a class="cn" href="#r-stmoe">2</a>]</span>. Moreover, an MoE has many more hyperparameters than a dense model, such as those of the router, the experts, and the load balancing, and these cannot be tuned at scale. Furthermore, compared to dense models, MoEs introduce additional scaling axes that must be coordinated jointly with the width and depth of the network. In this work, we ask: <strong>can we scale MoEs in a principled way, jointly in <span class="hk">width, depth, number of experts, granularity, and sparsity</span>?</strong></p>
+
+  <section class="tldr" aria-label="TL;DR">
+    <span class="lab">TL;DR</span>
+    <ul>
+      <li>We show that the <b>principles of μP fall short of their practical promise for MoEs</b>: larger models can perform worse, and optimal hyperparameters can shift with scale.</li>
+      <li>We propose <b>MSSP: a complete scaling prescription in width, depth, number of experts, granularity, and sparsity</b>, for SGD, Adam, and Muon, which keeps every contribution to the training dynamics stable as models grow along <b>arbitrary MoE co-scaling paths</b>.</li>
+      <li>Under MSSP, hyperparameters tuned once at small scale <b>transfer</b> to large scale, and performance <b>improves monotonically</b> with scale.</li>
+      <li>MSSP, tuned once at small scale, <b>outperforms standard scaling</b>, even when the learning rate of standard scaling is retuned at every scale, and the performance gap grows with model size.</li>
+      <li>We characterize the limiting dynamics under MSSP along arbitrary scaling paths with fixed sparsity using <b>dynamical mean-field theory</b>, and identify the scaling paths that lead to degenerate dynamics.</li>
+      <li>Existing compute-optimal scaling laws for MoEs <span class="cite cites">[<a class="cn" href="#r-clark">3</a>, <a class="cn" href="#r-gran">4</a>, <a class="cn" href="#r-sparse">5</a>]</span> are typically derived under standard scaling, and may therefore be confounded by suboptimal scaling. MSSP enables the first <b>principled compute-optimal comparison of arbitrary MoE scaling paths</b> across width, number of experts, granularity, and sparsity.</li>
+    </ul>
+  </section>
+
+  <details class="toc-m" id="tocm"><summary>Contents</summary><ol id="tocml"></ol></details>
+
+  <article class="post">
+
+    <figure class="headfig" id="headline">
+      <div class="duo">
+        <div class="sp c"><img class="c" src="/assets/projects/2026_scaling-moe/blog/img/exp-compute-v2.png" width="1500" height="792" alt="Mean train top-5 accuracy against FLOPs for SGD and Adam, with few large, many fine-grained, and many large experts. MSSP (solid) improves with compute on every path; μP (dashed) saturates or degrades with many fine-grained and many large experts."><span class="subcap"><b>(a)</b> MSSP improves monotonically with compute, μP does not scale reliably.</span></div>
+        <div class="sp l"><img class="l" src="/assets/projects/2026_scaling-moe/blog/img/exp-lr.png" width="1450" height="882" alt="Validation loss against learning rate under MSSP for widths 256 to 2048, with many fine-grained experts and many large experts; the stars marking the best learning rate line up across widths, and larger models reach lower loss."><span class="subcap"><b>(b)</b> The optimal learning rate transfers across scales under MSSP.</span></div>
+      </div>
+      <div class="duo">
+        <div class="sp x"><img class="x" src="/assets/projects/2026_scaling-moe/blog/img/head-exponents.png" width="934" height="764" alt="Scaling exponents of the effective, propagating, and aggregate terms and of the initialization against the training step, under μP and MSSP, with many fine-grained experts (top) and many large experts (bottom). Under μP, the propagating and initialization terms have negative exponents; under MSSP, all stay at zero, that is, order one."><span class="subcap"><b>(c)</b> Every aggregated term stays order one under MSSP.</span></div>
+        <div class="sp s"><img class="s" src="/assets/projects/2026_scaling-moe/blog/img/head-sp-v2.png" width="1000" height="817" alt="Improvement in validation loss of MSSP over standard scaling against width N from 256 to 2048. Many fine-grained experts: 0.017, 0.030, 0.047, and 0.062 nats. Many large experts: 0.016, 0.015, 0.021, and 0.029 nats. Both stay above zero, which is standard scaling with the learning rate tuned at every scale."><span class="subcap"><b>(d)</b> When the number of experts grows, standard scaling needs 1.35 to 1.7× the compute to match MSSP.</span></div>
+      </div>
+      <figcaption><b>Figure 1.</b> <b class="hl">Under MSSP, larger MoEs perform better, and hyperparameters tuned at small scale transfer. The principles of μP fall short when the number of experts grows.</b> (a) MLP MoEs on TinyImageNet, trained with SGD and Adam. (b) GPT MoEs trained with Adam for 2.5B tokens. (c) As in <a class="xref" href="#fig-12">Figure&nbsp;12</a>. (d) GPT MoEs trained for 10B tokens (one seed), with the learning rate of standard scaling tuned at every scale. At <i>N</i>&nbsp;=&nbsp;2048, standard scaling needs an estimated 1.7× the compute of MSSP to match its performance with many fine-grained experts, and 1.35× with many large experts.</figcaption>
+    </figure>
+
+    <h2 id="space">Mixture-of-experts: a richer scaling space</h2>
+
+    <figure class="strip">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/transformer-block.png" width="1500" height="271" alt="A Transformer block, repeated L times: RMS norm, attention, a residual connection, RMS norm, and the MoE block (dashed) in place of the MLP, with a second residual connection. Legend: active experts in coral, inactive experts in grey.">
+    </figure>
+
+    <figure class="wrap" id="fig-2">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/moe-block.png" width="1000" height="753" alt="The MoE block: the input h^(l−1) goes to the router, which scores the M experts, and to the experts (Expert In and Expert Out, each a two-layer MLP of width N_e; active experts in coral, inactive ones in grey). The outputs of the K selected experts are weighted by the router scores φ_i, summed, and added to the residual stream h^l.">
+      <figcaption><b>Figure 2.</b> Top: a Transformer block, repeated <i>L</i> times, with the MoE block (dashed) in place of the MLP. Right: the MoE block, with the active experts in coral.</figcaption>
+    </figure>
+
+    <p>Nearly all frontier language models are now mixture-of-experts architectures, or MoEs. This includes the leading open-weight models <span class="cite cites">[<a class="cn" href="#r-dsv3">6</a>, <a class="cn" href="#r-qwen3">7</a>, <a class="cn" href="#r-kimik2">8</a>, <a class="cn" href="#r-glm45">9</a>, <a class="cn" href="#r-gptoss">10</a>]</span>, and closed frontier models such as GPT-4 are reported to be MoEs as well <span class="cite cites">[<a class="cn" href="#r-gpt4">11</a>]</span>. In an MoE Transformer, the MLP in each block is replaced by several MLPs, called the experts, together with a router, which sends each token to the top <i>K</i> of the <i>M</i> experts (<a class="xref" href="#fig-2">Figure&nbsp;2</a>). At the same FLOPs per token, adding more experts steadily improves performance <span class="cite cites">[<a class="cn" href="#r-switch">1</a>]</span>.</p>
+
+    <h3 id="axes"><span class="h3t">Scaling axes and scaling paths</span></h3>
+
+    <div class="axrow">
+    <figure class="axesfig" id="axesfig">
+      <svg id="axsvg" viewBox="0 0 360 236" role="img" aria-labelledby="axcap"></svg>
+      <figcaption id="axcap"><b>Figure 3.</b> The scaling axes of an MoE block, growing one at a time: <span id="axnow" class="axnow">width <i>N</i></span>. Click to pause.</figcaption>
+    </figure>
+    <script>
+    (function () {
+      var svg = document.getElementById('axsvg');
+      var now = document.getElementById('axnow');
+      var fig = document.getElementById('axesfig');
+      if (!svg) return;
+      var NS = 'http://www.w3.org/2000/svg';
+      var C = { ink: '#22253A', navy: '#3D405B', coral: '#E07A5F', grey: '#B5B5A7', cream: '#ECE3D0', line: '#3D405B' };
+      var ACTIVE = [1, 6];
+      // one axis at a time in (N, M, G, rho): the width grows at fixed granularity (N_e grows with N),
+      // M grows at fixed sparsity (K grows with M), then the granularity grows (N_e shrinks), then the sparsity grows (K shrinks)
+      var KF = [ { n: 4, m: 4, ne: 3, k: 1 }, { n: 8, m: 4, ne: 6, k: 1 }, { n: 8, m: 8, ne: 6, k: 2 }, { n: 8, m: 8, ne: 3, k: 2 }, { n: 8, m: 8, ne: 3, k: 1 } ];
+      var BASE = KF[0], FULL = KF[4];
+      var STEPS = [
+        { html: 'width <i>N</i>', col: C.navy },
+        { html: 'number of experts <i>M</i>', col: C.coral },
+        { html: 'granularity <i>G</i> = <i>N</i>/<i>N</i><sub><i>e</i></sub>', col: C.coral },
+        { html: 'sparsity (a smaller fraction <i>ρ</i> of active experts)', col: C.coral }
+      ];
+      var HOLD0 = 900, GROW = 1300, HOLD = 900, HOLDEND = 1900, FADE = 450;
+      var CYCLE = HOLD0 + STEPS.length * (GROW + HOLD) + HOLDEND + 2 * FADE;
+      function ease(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+      function el(name, attrs, parent) {
+        var e = document.createElementNS(NS, name);
+        for (var a in attrs) e.setAttribute(a, attrs[a]);
+        (parent || svg).appendChild(e); return e;
+      }
+      function state(t) {
+        var s = { n: BASE.n, m: BASE.m, ne: BASE.ne, k: BASE.k }, cur = -1, op = 1;
+        var x = t - HOLD0;
+        for (var i = 0; i < STEPS.length; i++) {
+          if (x <= 0) break;
+          cur = i;
+          var g = ease(Math.min(1, x / GROW)), a = KF[i], b = KF[i + 1];
+          s = { n: a.n + (b.n - a.n) * g, m: a.m + (b.m - a.m) * g, ne: a.ne + (b.ne - a.ne) * g, k: a.k + (b.k - a.k) * g };
+          x -= GROW + HOLD;
+        }
+        if (x > 0) { cur = 4; }
+        var tail = t - (CYCLE - 2 * FADE);
+        if (tail > 0) op = tail < FADE ? 1 - tail / FADE : (tail - FADE) / FADE;
+        if (tail > FADE) { s = { n: BASE.n, m: BASE.m, ne: BASE.ne, k: BASE.k }; cur = -1; }
+        return { s: s, cur: cur, op: op };
+      }
+      var lastCur = null;
+      function label(cur) {
+        if (cur === lastCur) return; lastCur = cur;
+        if (cur >= 0 && cur < 4) { now.innerHTML = STEPS[cur].html; now.style.color = STEPS[cur].col; }
+        else if (cur === 4) { now.innerHTML = 'all four axes'; now.style.color = C.navy; }
+        else { now.innerHTML = 'width <i>N</i>'; now.style.color = C.navy; }
+      }
+      function draw(st) {
+        var s = st.s;
+        while (svg.firstChild) svg.removeChild(svg.firstChild);
+        var g = el('g', { opacity: st.op.toFixed(3) });
+        var hl = st.cur;
+        // residual stream column
+        var rx = 34, rw = 30, dot = 19, cy = 128;
+        var nFull = Math.floor(s.n + 1e-6), nFrac = s.n - nFull;
+        var rh = s.n * dot + 14, ry = cy - rh / 2;
+        el('rect', { x: rx, y: ry, width: rw, height: rh, rx: 9, fill: 'none', stroke: hl === 0 ? C.navy : C.line, 'stroke-width': hl === 0 ? 2.4 : 1.4 }, g);
+        for (var i = 0; i < Math.ceil(s.n - 1e-6); i++) {
+          var a = i < nFull ? 1 : nFrac;
+          el('circle', { cx: rx + rw / 2, cy: ry + 7 + dot / 2 + i * dot, r: 5.2, fill: C.navy, opacity: a.toFixed(3) }, g);
+        }
+        var tN = el('text', { x: rx - 7, y: cy + 5, 'text-anchor': 'end', 'font-size': 15, 'font-style': 'italic', fill: hl === 0 ? C.navy : C.ink, 'font-weight': hl === 0 ? 700 : 400 }, g); tN.textContent = 'N';
+        var tl = el('text', { x: rx + rw / 2, y: ry + rh + 15, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#5E5A5C' }, g); tl.textContent = 'residual stream';
+        // experts
+        var x0 = 98, cw = 22, gap = 8, top = 70, ndot = 15;
+        var mFull = Math.floor(s.m + 1e-6), mFrac = s.m - mFull, mCnt = Math.ceil(s.m - 1e-6);
+        var neFull = Math.floor(s.ne + 1e-6), neFrac = s.ne - neFull;
+        var ch = s.ne * ndot + 12;
+        // router
+        var rEnd = x0 + s.m * (cw + gap) - gap;
+        var routerY = 22, routerH = 24;
+        el('rect', { x: x0 - 4, y: routerY, width: Math.max(0, rEnd - x0 + 8), height: routerH, rx: 8, fill: 'none', stroke: hl === 1 ? C.coral : C.line, 'stroke-width': hl === 1 ? 2.2 : 1.4 }, g);
+        var tr = el('text', { x: x0 - 2, y: routerY - 6, 'font-size': 10.5, fill: '#5E5A5C' }, g); tr.textContent = 'router';
+        // input line from residual to router and experts
+        el('path', { d: 'M' + (rx + rw) + ' ' + cy + ' H 78 V ' + (routerY + routerH / 2) + ' H ' + (x0 - 4), fill: 'none', stroke: C.line, 'stroke-width': 1.2 }, g);
+        el('path', { d: 'M 78 ' + (top + ch / 2) + ' H ' + (x0 - 2), fill: 'none', stroke: C.line, 'stroke-width': 1.2 }, g);
+        var kFull = Math.floor(s.k + 1e-6), kFrac = s.k - kFull;
+        for (var j = 0; j < mCnt; j++) {
+          var aj = j < mFull ? 1 : mFrac;
+          var xj = x0 + j * (cw + gap);
+          var act = 0, idx = ACTIVE.indexOf(j);
+          if (idx >= 0) act = idx < kFull ? 1 : (idx === kFull ? kFrac : 0);
+          var gj = el('g', { opacity: aj.toFixed(3) }, g);
+          // router dot
+          el('circle', { cx: xj + cw / 2, cy: routerY + routerH / 2, r: 4.6, fill: C.navy }, gj);
+          // routing line to active experts
+          if (act > 0) el('line', { x1: xj + cw / 2, y1: routerY + routerH, x2: xj + cw / 2, y2: top - 2, stroke: C.coral, 'stroke-width': 1.6, opacity: act.toFixed(3) }, gj);
+          // expert column: grey base, coral overlay by activity
+          el('rect', { x: xj, y: top, width: cw, height: ch, rx: 4, fill: C.grey, stroke: '#8f8f84', 'stroke-width': 0.8 }, gj);
+          if (act > 0) el('rect', { x: xj, y: top, width: cw, height: ch, rx: 4, fill: C.coral, stroke: '#b85c43', 'stroke-width': 0.8, opacity: act.toFixed(3) }, gj);
+          for (var q = 0; q < Math.ceil(s.ne - 1e-6); q++) {
+            var aq = q < neFull ? 1 : neFrac;
+            el('circle', { cx: xj + cw / 2, cy: top + 6 + ndot / 2 + q * ndot, r: 4, fill: C.navy, opacity: aq.toFixed(3) }, gj);
+          }
+        }
+        // labels for M, N_e, K
+        var tM = el('text', { x: rEnd + 12, y: routerY + routerH / 2 + 5, 'font-size': 15, 'font-style': 'italic', fill: hl === 1 ? C.coral : C.ink, 'font-weight': hl === 1 ? 700 : 400 }, g); tM.textContent = 'M';
+        var tNe = el('text', { x: rEnd + 12, y: top + ch / 2 + 5, 'font-size': 15, 'font-style': 'italic', fill: hl === 2 ? C.coral : C.ink, 'font-weight': hl === 2 ? 700 : 400 }, g);
+        tNe.textContent = 'N';
+        var sub = el('tspan', { dy: 4, 'font-size': 11 }, tNe); sub.textContent = 'e';
+        var tK = el('text', { x: x0 + (rEnd - x0) / 2, y: top + ch + 20, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#5E5A5C' }, g);
+        var k1 = el('tspan', {}, tK); k1.textContent = 'experts, ';
+        var kt = el('tspan', { 'font-style': 'italic', 'font-size': 15, fill: hl === 3 ? C.coral : C.ink, 'font-weight': hl === 3 ? 700 : 400 }, tK); kt.textContent = 'K';
+        var kr = el('tspan', {}, tK); kr.textContent = ' of them active (coral)';
+      }
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduce) { draw({ s: FULL, cur: 4, op: 1 }); label(4); fig.querySelector('figcaption').lastChild.textContent = '.'; return; }
+      var t0 = null, paused = false, pauseAt = 0;
+      function frame(ts) {
+        if (paused) return;
+        if (t0 === null) t0 = ts;
+        var t = (ts - t0) % CYCLE;
+        var st = state(t); draw(st); label(st.cur);
+        requestAnimationFrame(frame);
+      }
+      svg.addEventListener('click', function () {
+        if (paused) { paused = false; t0 = performance.now() - pauseAt; requestAnimationFrame(frame); }
+        else { paused = true; pauseAt = (performance.now() - t0) % CYCLE; }
+      });
+      draw(state(0)); label(-1);
+      requestAnimationFrame(frame);
+    })();
+    </script>
+
+    <p>Compared to dense architectures, MoEs introduce additional scaling axes that must be coordinated jointly with the width <i>N</i> and the depth <i>L</i>: the number of experts <i class="ax">M</i>, the expert width <i>N<sub>e</sub></i>, that is, the hidden width of each expert, and the number of active experts <i>K</i>, which the router selects for each token (<a class="xref" href="#axesfig">Figure&nbsp;3</a>). In practice, MoE configurations are usually described instead by two ratios: the granularity <i class="ax">G</i>&nbsp;=&nbsp;<i>N</i>/<i>N<sub>e</sub></i>, up to a constant factor <span class="cite cites">[<a class="cn" href="#r-gran">4</a>]</span>, and the sparsity <span class="cite cites">[<a class="cn" href="#r-sparse">5</a>]</span>, which we measure by the fraction <i class="ax">ρ</i>&nbsp;=&nbsp;<i>K</i>/<i>M</i> of active experts. We adopt these coordinates throughout. Since <i>N<sub>e</sub></i>&nbsp;=&nbsp;<i>N</i>/<i>G</i> and <i>K</i>&nbsp;=&nbsp;<i>ρ</i><i>M</i>, the two descriptions are exactly equivalent, and every scaling path can be described in either.</p>
+    </div>
+
+    <div class="pills" role="list" aria-label="Scaling axes">
+      <span class="pill" role="listitem"><i>N</i><small>width</small></span>
+      <span class="pill" role="listitem"><i>L</i><small>depth</small></span>
+      <span class="sep" aria-hidden="true"></span>
+      <span class="pill c" role="listitem"><i>M</i><small>number of experts</small></span>
+      <span class="pill c" role="listitem"><i>G</i><small>granularity</small></span>
+      <span class="pill c" role="listitem"><i>ρ</i><small>sparsity</small></span>
+    </div>
+
+    <p class="def">The <strong>scaling path</strong> specifies which of these axes we grow together, and at which relative rates, as we move along the compute axis.</p>
+
+    <p>These axes don’t generally commute, so we get a <span class="k">combinatorial space of scaling paths</span>.</p>
+
+    <h3 class="navy"><span class="h3t">Three canonical scaling paths</span></h3>
+
+    <div class="axrow flip">
+    <p>Since the axes don’t commute, we start with three canonical scaling paths and then build on what we learn there to generalize to arbitrary scaling paths (<a class="xref" href="#pathsfig">Figure&nbsp;4</a>).</p>
+
+    <figure class="pathsfig" id="pathsfig">
+      <div class="pfwrap" id="pfwrap"><iframe id="pfif" src="/assets/projects/2026_scaling-moe/blog/fig/paths.html#auto" title="The MoE block along the three canonical scaling paths" tabindex="-1"></iframe></div>
+      <figcaption><b>Figure 4.</b> The MoE block along the three canonical scaling paths: <span id="panow" class="panow">many large experts</span>.</figcaption>
+    </figure>
+    </div>
+    <div class="paths pick" id="pickcanon" role="group" aria-label="Scaling paths in Figure 4">
+      <button type="button" class="path p-few" data-k="few" aria-pressed="false"><span class="nm">Few large experts</span><span class="mx"><i>N</i> → ∞, &nbsp;<i>M</i>, <i>G</i>, <i>ρ</i> = Θ(1)</span><span class="ds">The number of experts stays fixed.</span></button>
+      <button type="button" class="path p-fine" data-k="fine" aria-pressed="false"><span class="nm">Many fine-grained experts</span><span class="mx"><i>N</i> ≍ <i>M</i> ≍ <i>G</i> → ∞, &nbsp;<i>ρ</i> = Θ(1)</span><span class="ds">The granularity grows with the width, as increasingly favoured in modern MoE designs.</span></button>
+      <button type="button" class="path p-large" data-k="all" aria-pressed="false"><span class="nm">Many large experts</span><span class="mx"><i>N</i> ≍ <i>M</i> → ∞, &nbsp;<i>G</i>, <i>ρ</i> = Θ(1)</span><span class="ds">All dimensions grow proportionally, at fixed granularity and sparsity.</span></button>
+    </div>
+    <script>
+    (function () {
+      var ifr = document.getElementById('pfif'), wrap = document.getElementById('pfwrap');
+      var cards = [].slice.call(document.querySelectorAll('#pickcanon .path'));
+      var now = document.getElementById('panow');
+      var NAME = { few: 'few large experts', fine: 'many fine-grained experts', all: 'many large experts' };
+      var COL = { few: '#884221', fine: '#E07A5F', all: '#3D405B' };
+      var i = cards.length - 1, timer = null;
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      function key() { return cards[i].dataset.k; }
+      function send() { try { ifr.contentWindow.postMessage({ pf: 'go', key: key() }, '*'); } catch (e) {} }
+      function ui() {
+        cards.forEach(function (c, j) { c.classList.toggle('on', j === i); c.setAttribute('aria-pressed', j === i ? 'true' : 'false'); });
+        now.textContent = NAME[key()]; now.style.color = COL[key()];
+      }
+      function go(n) { i = (n + cards.length) % cards.length; ui(); send(); }
+      function schedule(wait) { clearTimeout(timer); timer = setTimeout(function tick() { go(i + 1); timer = setTimeout(tick, 3800); }, wait); }
+      cards.forEach(function (c, j) { c.addEventListener('click', function () { go(j); if (!reduce) schedule(7000); }); });
+      window.addEventListener('message', function (e) {
+        if (e.source !== ifr.contentWindow) return;
+        var d = e.data || {};
+        if (d.pf === 'size' && d.w && d.h) wrap.style.aspectRatio = d.w + ' / ' + d.h;
+        if (d.pf === 'ready') send();
+      });
+      ui();
+      if (!reduce) schedule(3800);
+    })();
+    </script>
+
+    <h3 class="navy"><span class="h3t">Optimizers</span></h3>
+
+    <p>We consider SGD, Adam, and Muon, each with its own hyperparameters.</p>
+    <div class="pills" role="list" aria-label="Optimizers">
+      <span class="pill opt" role="listitem"><b>SGD</b> <span><i>η</i>, wd</span></span>
+      <span class="pill opt" role="listitem"><b>Adam</b> <span><i>η</i>, <i>ε</i>, <i>β</i><sub>1</sub>, <i>β</i><sub>2</sub>, wd</span></span>
+      <span class="pill opt" role="listitem"><b>Muon</b> <span><i>η</i>, <i>μ</i>, wd</span></span>
+    </div>
+
+    <h3><span class="h3t">(A space of) parameterizations</span></h3>
+
+    <p>And along each path, we have to choose a parameterization: how every hyperparameter of each weight in the MoE block scales, like the standard deviation <i>σ</i> of its initialization, which is drawn with i.i.d. Gaussian entries independently for every weight matrix, or optimizer hyperparameters such as the learning rate or Adam’s <i>ε</i>, and how the selected expert outputs, weighted by the router scores, are aggregated (<a class="xref" href="#fig-5">Figure&nbsp;5</a>). The sum over the experts is scaled by <i>K</i><sup>−<i>α</i></sup>, which we call the aggregation exponent.</p>
+
+    <figure id="fig-5">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/parameterization-dials.png" width="1500" height="224" alt="The hyperparameters of an MoE block: for the router, σ_r, η_r, ε_r, wd_r, β_r, μ_r, and λ_aux, λ_z, b_QB; for the expert input weights, σ_in, η_in, ε_in, wd_in, β_in, μ_in; for the expert output weights, σ_out, η_out, ε_out, wd_out, β_out, μ_out; and the aggregation exponent α in h^l = h^(l−1) + K^(−α) Σ_(i ∈ top-K) φ_i h_i^(l,out).">
+      <figcaption><b>Figure 5.</b> The dials of an MoE block. <i>σ</i> initialization, <i>η</i> learning rate, wd weight decay, <i>ε</i> Adam’s <i>ε</i>, <i>β</i> Adam’s (<i>β</i><sub>1</sub>, <i>β</i><sub>2</sub>), <i>μ</i> Muon momentum, <i>λ</i><sub>aux</sub> load-balancing loss weight, <i>λ</i><sub>z</sub> router z-loss weight, and <i>b</i><sub>QB</sub> QB expert biases.</figcaption>
+    </figure>
+
+    <p class="def">Along a scaling path, the <strong>parameterization</strong> specifies how every hyperparameter scales with <i>N</i>, <i>M</i>, <i>G</i>, <i>ρ</i>, and <i>L</i>, <span class="k">per weight tensor</span>: each dial ∝ <i>N</i><sup><i>γ</i><sub>1</sub></sup><i>M</i><sup><i>γ</i><sub>2</sub></sup><i>G</i><sup><i>γ</i><sub>3</sub></sup><i>ρ</i><sup><i>γ</i><sub>4</sub></sup><i>L</i><sup><i>γ</i><sub>5</sub></sup>. Every choice of exponents (<i>γ</i><sub>1</sub>, …, <i>γ</i><sub>5</sub>), with each <i>γ</i><sub><i>i</i></sub> ∈ ℝ ∪ {−∞} so that a hyperparameter can also be set to zero, gives one parameterization, so together they define a <strong>space of parameterizations</strong>.</p>
+
+
+    <div class="kq"><span class="lab">Key question.</span> How should MoE architectures and hyperparameters be scaled to yield <b>scale-invariant, non-degenerate</b> feature and prediction dynamics across <b>arbitrary scaling paths</b> of <i>N</i>, <i>M</i>, <i>G</i>, <i>ρ</i>, and <i>L</i>?</div>
+
+
+    <h2 id="mup"><span class="nt">μ</span>-desiderata and <span class="nt">μ</span>-parameterization</h2>
+
+    <h3><span class="h3t"><span class="nt">μ</span>-desiderata for <u>width scaling</u> in dense networks</span></h3>
+
+    <p>For width scaling, it has been shown that if we scale networks in a way that satisfies a set of criteria, called the maximal-update desiderata, or μ-desiderata, wider networks perform better, small networks are representative of large ones, and the optimal hyperparameters (HPs) transfer across widths <span class="cite cites">[<a class="cn" href="#r-tp4">12</a>, <a class="cn" href="#r-tp5">13</a>, <a class="cn" href="#r-vyas">14</a>, <a class="cn" href="#r-spectral">15</a>, <a class="cn" href="#r-ssm">16</a>, <a class="cn" href="#r-mup2">17</a>]</span>. The μ-desiderata ask for the following.</p>
+
+    <ol class="des">
+      <li><span class="mulab">μ-1</span><span><b>Stable feature learning.</b> The features of every layer stay order one throughout training, and their updates also become order one at some point during training: in every layer, <span class="nw">‖<i>h</i><sub><i>t</i></sub>‖ = <i>O</i>(1)</span> for all <span class="nw"><i>t</i> ≥ 0</span>, and <span class="nw">‖Δ<i>h</i><sub><i>t</i>+1</sub>‖ = Θ(1)</span> for some <span class="nw"><i>t</i> ≥ 0</span>.</span></li>
+    </ol>
+
+    <ol class="des">
+      <li><span class="mulab">μ-2</span><div class="dbody">
+        <figure class="updfig wrapR" id="updfig">
+          <div class="upwrap"><iframe id="upif" src="/assets/projects/2026_scaling-moe/blog/fig/updates.html#embed&amp;crop=80,104,1054,558" title="Effective and propagating updates in a network during training" tabindex="-1"></iframe></div>
+          <figcaption><b>Figure 6.</b> <span id="upcap">A network at initialization: every layer has its initial weights <i>W</i><sub>0</sub>.</span></figcaption>
+        </figure>
+        <b>Maximal update channels.</b> The features of a layer can change in two ways (<a class="xref" href="#updfig">Figure&nbsp;6</a>): <span class="nw">Δ<i>h</i><sub><i>t</i></sub> = <span class="c-eff">Δ<i>W</i><sub><i>t</i></sub>&#8202;<i>x</i><sub><i>t</i></sub></span> + <span class="c-prop"><i>W</i><sub>0</sub>Δ<i>x</i><sub><i>t</i></sub></span></span>, with <i>x</i><sub><i>t</i></sub> the input of the layer at step <i>t</i>. Its own weights are updated, which we call the effective update, <span class="c-eff">Δ<i>W</i><sub><i>t</i></sub>&#8202;<i>x</i><sub><i>t</i></sub></span>. And the change in the features of the previous layer also reaches this layer through its initial weights, which we call the propagating update, <span class="c-prop"><i>W</i><sub>0</sub>Δ<i>x</i><sub><i>t</i></sub></span>. The second desideratum asks that both contributions become order one at some point during training, in every layer, as we scale up the network: <span class="nw">‖<span class="c-eff">Δ<i>W</i><sub><i>t</i></sub>&#8202;<i>x</i><sub><i>t</i></sub></span>‖ = Θ(1)</span> and <span class="nw">‖<span class="c-prop"><i>W</i><sub>0</sub>Δ<i>x</i><sub><i>t</i></sub></span>‖ = Θ(1)</span> for some <i>t</i>.</div></li>
+    </ol>
+    <script>
+    (function () {
+      var ifr = document.getElementById('upif'), cap = document.getElementById('upcap');
+      var CAPS = [
+        'A network at initialization: every layer has its initial weights <i>W</i><sub>0</sub>.',
+        '<b>First layer.</b> For a given input, its features change only because its own weights change: an <b class="c-eff">effective update</b>.',
+        '<b>Second layer.</b> The change in <i>h</i><sup>1</sup> arrives through the layer’s <em>initial</em> weights: a <b class="c-prop">propagating update</b>.',
+        'Its own weights change as well: an <b class="c-eff">effective update</b>. From the second layer on, the features change in both ways.',
+        'In every layer, the change in the features is the sum of an <b class="c-eff">effective update</b> and a <b class="c-prop">propagating update</b>, with <i>x</i> the input of the layer.'
+      ];
+      var HOLD = [2200, 3900, 3900, 3700, 5200];
+      var step = 0, timer = null;
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      function send(n) { try { ifr.contentWindow.postMessage({ mockfig: 'go', n: n }, '*'); } catch (e) {} }
+      function show(n) { step = n; cap.innerHTML = CAPS[n]; send(n); }
+      function tick() { show((step + 1) % CAPS.length); timer = setTimeout(tick, HOLD[step]); }
+      window.addEventListener('message', function (e) {
+        if (e.source !== ifr.contentWindow) return;
+        var d = e.data || {};
+        if (d.mockfig !== 'ready') return;
+        clearTimeout(timer);
+        if (reduce) { [1, 2, 3, 4].forEach(send); step = 4; cap.innerHTML = CAPS[4]; return; }
+        step = 0; cap.innerHTML = CAPS[0]; timer = setTimeout(tick, HOLD[0]);
+      });
+    })();
+    </script>
+
+    <ol class="des">
+      <li><span class="mulab">μ-3</span><span><b>Faithfulness.</b> Adam’s <i>ε</i> scales as the layerwise gradient RMS <span class="cite cites">[<a class="cn" href="#r-tp4b">18</a>]</span>.</span></li>
+    </ol>
+
+    <p>When these desiderata are satisfied, feature and prediction dynamics become scale-invariant, and we can regard finite networks as discretizations of a well-defined infinite-width limit. <strong>If instead some observable vanishes with scale, this introduces finite-width effects that are not captured by the limiting description.</strong> Beyond theoretical value, order-one observables serve a practical purpose. In finite precision, an observable that vanishes with scale is eventually lost to underflow or rounding, and one that grows with scale eventually overflows, at a scale set by its exponent. This becomes all the more pressing as training moves to lower precision. The <span class="k">μ-parameterization (μP)</span> is the parameterization that satisfies the μ-desiderata <span class="cite cites">[<a class="cn" href="#r-tp4">12</a>]</span>.</p>
+
+    <h3 class="navy"><span class="h3t">Practical benefits of <span class="nt">μ</span>P in <u>width scaling</u></span></h3>
+
+    <p>In practice, when the μ-desiderata hold, performance improves monotonically with width, small networks remain representative of large ones, and the optimal hyperparameters transfer (<a class="xref" href="#fig-7">Figure&nbsp;7</a>).</p>
+
+    <figure class="wide" id="fig-7">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/mup-benefits.png" width="2000" height="426" alt="Three schematic plots for widths from narrow to wide. Left: training loss against learning rate, with the optimum stable across widths. Middle: training loss against training time, curves agree early and wider is better, with gaps that shrink. Right: the density of preactivations, where the learned features converge with width.">
+      <figcaption><b>Figure 7.</b> The practical benefits of μP in width scaling, schematically, after the findings of Yang et&nbsp;al. <span class="cite cites">[<a class="cn" href="#r-tp5">13</a>]</span> and Vyas et&nbsp;al. <span class="cite cites">[<a class="cn" href="#r-vyas">14</a>]</span>. Darker is wider.</figcaption>
+    </figure>
+
+    <div class="box tint" id="mu-moe">
+      <span class="tag"><span class="nt">μ</span>-desiderata for MoEs along <u>arbitrary scaling paths</u></span>
+      <p>For MoEs, we seek <span class="mulab sm">μ-1</span> to <span class="mulab sm">μ-3</span> in every layer, <span class="k">including the router and the expert sub-layers</span>, for <span class="k">arbitrary scaling paths</span> of <i>N</i>, <i>M</i>, <i>G</i>, <i>ρ</i>, and <i>L</i>.</p>
+    </div>
+
+
+    <h2 id="limits">Approach</h2>
+
+    <p>We seek a scaling of the hyperparameters that yields stable and performant training dynamics at scale, <span class="k">for each canonical scaling path</span>. We formalize this goal as desiderata: the <a href="#mu-moe">μ-desiderata above</a> and, later, the <a href="#msd">maximal scale stability desiderata</a>. We derive and validate the scaling exponents with complementary tools. We derive them through a <span class="k">signal propagation analysis</span>. Under these exponents, we then formally derive the <span class="k">limiting dynamics</span> of full-batch gradient flow via a dynamical mean-field theory (DMFT) <span class="cite cites">[<a class="cn" href="#r-dmft">19</a>]</span>, which shows that the derived exponents yield a well-defined scaling limit. The limiting dynamics under MSSP, along the canonical paths and for arbitrary scaling paths, are described <a href="#limits-detail">at the end of this post</a>.</p>
+
+    <h3 class="navy" id="mup-moe"><span class="h3t"><span class="nt">μ</span>P for MoEs along <u>canonical scaling paths</u></span></h3>
+
+    <p>Following this approach, we first derive μP for MoEs along each canonical path, for SGD, Adam, and Muon (<a class="xref" href="#mup-table">Table&nbsp;2</a>, in the appendix).</p>
+
+    <div class="kq"><span class="lab">Result 1.</span> Along each canonical path, the μP in <a class="xref" href="#mup-table">Table&nbsp;2</a> satisfies <span class="mulab sm">μ-1</span> to <span class="mulab sm">μ-3</span> for SGD, Adam, and Muon.</div>
+
+
+
+    <p>So the question now is whether they deliver on the practical promise of μP.</p>
+
+
+    <h2 id="fails"><span class="nt">μ</span>P falls short for MoE scaling paths. Why?</h2>
+
+    <figure class="wide" id="fig-8">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/mup-fails-loss-v2.png" width="1500" height="560" alt="Training loss under μP for widths 256 to 4096, with many fine-grained experts (larger models start more slowly and end worse) and with many large experts (larger models sit on a longer initial plateau and end worse).">
+      <figcaption><b>Figure 8.</b> Training loss under μP (MLP MoEs, SGD) for widths <i>N</i> from 256 to 4096, darker is wider, with many fine-grained experts (left) and many large experts (right).</figcaption>
+    </figure>
+
+    <p>When we tested the scaling in practice, we found that the practical promise of μP, such as monotonic improvement in performance with scale, does not reliably hold for MoEs when the number of experts also grows with scale (<a class="xref" href="#fig-8">Figure&nbsp;8</a>). The smallest models start learning almost immediately, but the larger the model, the longer it sits on the initial plateau before the loss starts to drop. And this delayed learning translates into worse performance with scale, even at the end of training: <span class="k">larger models learn later and end worse</span>.</p>
+
+    <p>So why does μP fail here, despite formally satisfying the μ-desiderata? Recall that the μ-desiderata ask for the effective and propagating updates to be order one. But that is a statement only about the forward pass (<a class="xref" href="#whyfig">Figure&nbsp;9</a>). <span class="k">The backward pass admits the same decomposition, just with the transposes</span>. For MoEs, we can also do a more fine-grained decomposition and analyze the <span class="k">aggregated effects</span> of the experts’ initialization, the experts’ propagating updates, and their effective updates.</p>
+
+    <figure class="whyfig" id="whyfig">
+      <div class="whywrap" id="whywrap"><iframe id="whyif" src="/assets/projects/2026_scaling-moe/blog/fig/why.html" title="The forward, backward, and aggregation decompositions, and which contributions are scale-dependent with many fine-grained experts" tabindex="-1"></iframe></div>
+      <figcaption><b>Figure 9.</b> <span id="whycap">Why? The forward pass, the backward pass, and the aggregation over the experts each decompose into contributions.</span></figcaption>
+    </figure>
+    <script>
+    (function () {
+      var ifr = document.getElementById('whyif'), wrap = document.getElementById('whywrap'), cap = document.getElementById('whycap');
+      var CAPS = [
+        'Why? The forward pass, the backward pass, and the aggregation over the experts each decompose into contributions.',
+        'The μ-desiderata only see the forward pass, where both contributions are order one.',
+        'With many fine-grained experts, the initialization and propagating contributions to the backward and aggregation dynamics, in <b class="c-eff">coral</b>, are scale-dependent.'
+      ];
+      var HOLD = [3400, 3000, 6000], FRAME = [0, 1, 3];
+      var step = 0, timer = null;
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      function send(n, instant) { try { ifr.contentWindow.postMessage({ mockfig: 'go', n: n, instant: !!instant }, '*'); } catch (e) {} }
+      function show(n) { step = n; cap.innerHTML = CAPS[n]; send(FRAME[n]); }
+      function tick() { show((step + 1) % CAPS.length); timer = setTimeout(tick, HOLD[step]); }
+      window.addEventListener('message', function (e) {
+        if (e.source !== ifr.contentWindow) return;
+        var d = e.data || {};
+        if (d.mockfig === 'size' && d.w && d.h) wrap.style.aspectRatio = d.w + ' / ' + d.h;
+        if (d.mockfig !== 'ready') return;
+        clearTimeout(timer);
+        if (reduce) { step = 2; cap.innerHTML = CAPS[2]; send(3, true); return; }
+        step = 0; cap.innerHTML = CAPS[0]; send(0); timer = setTimeout(tick, HOLD[0]);
+      });
+    })();
+    </script>
+
+    <div class="axrow aggrow">
+    <figure class="aggfig" id="fig-10">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/mup-fails-agg.png" width="900" height="541" alt="Scaling exponents of the aggregated terms under μP for many fine-grained experts: the effective term stays at order one, while the propagating and initialization terms have negative exponents, so they vanish as the model grows.">
+      <figcaption><b>Figure 10.</b> The scaling exponent of each aggregated term under μP, for many fine-grained experts.</figcaption>
+    </figure>
+
+    <p>Using our asymptotic analysis, we traced the failure of μP to scale-dependent contributions in both the backward and the aggregation dynamics. For instance, with many fine-grained experts, the propagating contributions in the backward pass, and the aggregated effects of the experts’ initialization and the propagating updates, vanish with scale (<a class="xref" href="#fig-10">Figure&nbsp;10</a>). <strong>So at finite scale, the aggregated features can be driven by contributions that vanish with scale, leading to degrading performance as models grow.</strong></p>
+    </div>
+
+
+    <h2 id="mssp">Maximally scale-stable parameterization (MSSP)</h2>
+
+    <p>This naturally motivates the maximal scale stability principle, which asks that all of these contributions to the forward, backward, and aggregation dynamics should remain order one with scale. <strong>Consequently, no contribution drifts towards underflow or overflow in finite precision as the model grows.</strong></p>
+
+    <div class="box coral" id="msd">
+      <span class="tag">Maximal scale stability desiderata for MoEs</span>
+      <p>Split every weight as <i>W</i> = <i>W</i><sub>0</sub> + Δ<i>W</i>. <span class="k">Every contribution stays order one</span> with scale, in <span class="mulab sm">MSSP-1</span> forward, <span class="mulab sm">MSSP-2</span> backward, and <span class="mulab sm">MSSP-3</span> aggregation dynamics (shown in <a class="xref" href="#whyfig">Figure&nbsp;9</a>).</p>
+    </div>
+
+    <p class="def">We refer to a parameterization that satisfies <span class="mulab sm">MSSP-1</span> to <span class="mulab sm">MSSP-3</span> along a scaling path as the <strong>maximally scale-stable parameterization (MSSP)</strong>.</p>
+
+    <div class="kq"><span class="lab">Result 2.</span> In general, along scaling paths where the number of experts grows, <b>MSSP requires structural changes</b>: within the space of parameterizations defined above, no MSSP exists.</div>
+
+    <h3 class="navy"><span class="h3t">MSSP on the canonical paths</span></h3>
+
+
+    <p>We therefore expand our space of parameterizations. Concretely, <span class="k">we allow groups of experts to share their initialization</span>. Within this expanded space, we first derive MSSP along each canonical path (<a class="xref" href="#mssp-table">Table&nbsp;1</a>), and then generalize it to <a href="#arbitrary">arbitrary scaling paths</a>, to <a href="#sparsity">increasing sparsity</a>, and to <a href="#depth">depth</a>.</p>
+
+    <div class="kq"><span class="lab">Result 3.</span> Along each canonical path, the MSSP in <a class="xref" href="#mssp-table">Table&nbsp;1</a> satisfies <span class="mulab sm">MSSP-1</span> to <span class="mulab sm">MSSP-3</span> for SGD, Adam, and Muon.</div>
+
+    <p>On the canonical paths, the fixes that MSSP requires are structurally distinct (<a class="xref" href="#mssp-table">Table&nbsp;1</a> and <a class="xref" href="#fig-11">Figure&nbsp;11</a>):</p>
+
+    <ul class="prac">
+      <li><b>Few large experts.</b> MSSP initializes the router at zero.</li>
+      <li><b>Many fine-grained experts.</b> The experts stay independent at initialization, but the initialization variance of the expert outputs is amplified by <i>M</i>, compared to μP.</li>
+      <li><b>Many large experts.</b> MSSP shares all the expert weights at initialization.</li>
+    </ul>
+
+    <p><span class="k">These fixes are not interchangeable</span>: neither fix transfers to the other path. For example, with many large experts, amplifying the expert outputs makes the backward pass diverge.</p>
+
+    <figure class="wide" id="fig-11">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/mssp-canonical.png" width="2200" height="553" alt="MSSP on the canonical paths. Few large experts: independent initializations, zero the router initialization, σ_r from 1/N to 0. Many fine-grained experts: independent initializations, amplify the expert outputs, Var(W0^(l,out,i)) from 1/N_e to M/N_e at initialization, compared to μP. Many large experts: shared initialization, share the initialization, W0^(l,in,i) = W0^(l,in) and W0^(l,out,i) = W0^(l,out), routing diversifies the experts. Not interchangeable: neither fix transfers to the other path.">
+      <figcaption><b>Figure 11.</b> MSSP on the canonical paths. Each square is an expert, and the same colour means identical weights at initialization.</figcaption>
+    </figure>
+
+    <p><b class="runin">Empirical validation of scale stability.</b> Our experiments confirm that MSSP keeps every contribution to the forward, backward, and aggregation dynamics order one with scale. <a class="xref" href="#fig-12">Figure&nbsp;12</a> shows the aggregation dynamics. Throughout training, the scaling exponent of each aggregated term stays at zero under MSSP, also with Muon, whereas under μP, the propagating terms and the initialization vanish with scale.</p>
+
+    <figure class="mid" id="fig-12">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/exp-dynamics.png" width="1500" height="707" alt="Scaling exponents of the effective, propagating, and aggregate terms and of the initialization against the training step, under μP and MSSP, with many fine-grained experts (top) and many large experts (bottom). Under μP, the propagating and initialization terms have negative exponents; under MSSP, all stay at zero, that is, order one. Right: MSSP with Muon, many large experts, all exponents near zero.">
+      <figcaption><b>Figure 12.</b> The scaling exponent of each aggregated term during training, under μP and MSSP, with many fine-grained experts (top) and many large experts (bottom). Right: MSSP with Muon, for many large experts. An exponent of zero means order one.</figcaption>
+    </figure>
+
+    <p><b class="runin">Remark on expert diversity.</b> One may expect that sharing the initialization comes at the cost of expert diversity. However, under top-<i>K</i> routing, each expert is assigned its own subset of tokens, so experts that start out identical receive different updates and become distinct during training. Indeed, after a few hundred steps, MSSP even surpasses μP in expert diversity (<a class="xref" href="#fig-17">Figure&nbsp;18</a>).</p>
+
+
+
+    <h3 class="navy"><span class="h3t">MSSP recovers monotonic improvement and HP transfer</span></h3>
+
+    <p>Under μP, we saw that performance got worse with scale, with many fine-grained experts and with many large experts. MSSP restores monotonic improvement, and larger models perform better on both paths (<a class="xref" href="#fig-13">Figure&nbsp;13</a>).</p>
+
+    <figure class="small" id="fig-13">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/exp-loss.png" width="1141" height="882" alt="Training loss against training step for widths 256 to 4096, under μP (left column) and MSSP (right column), with many fine-grained experts (top row) and many large experts (bottom row). Under μP, larger models are worse; under MSSP, the curves are ordered with larger models better.">
+      <figcaption><b>Figure 13.</b> Training loss under μP and MSSP, with many fine-grained experts (top) and many large experts (bottom), for widths <i>N</i> from 256 to 4096, darker is wider (MLP MoEs, SGD).</figcaption>
+    </figure>
+
+    <p><a class="xref" href="#headline">Figure&nbsp;1a</a> shows performance against total training compute. With many fine-grained experts and with many large experts, the μP curves, shown dashed, tend to saturate or get worse with scale, for both SGD and Adam. In contrast, MSSP restores monotonic improvement with scale.</p>
+
+    <p>In learning-rate sweeps under MSSP (<a class="xref" href="#headline">Figure&nbsp;1b</a>), the optimal learning rate transfers across scales on both paths, while the loss improves as the model gets larger.</p>
+
+    <figure class="headfig">
+      <div class="duo">
+        <div class="sp c"><img class="c" src="/assets/projects/2026_scaling-moe/blog/img/exp-compute-v2.png" width="1500" height="792" alt="Mean train top-5 accuracy against FLOPs for SGD and Adam, with few large, many fine-grained, and many large experts. MSSP (solid) improves with compute on every path; μP (dashed) saturates or degrades with many fine-grained and many large experts."><span class="subcap"><b>(a)</b> MSSP improves monotonically with compute, μP does not scale reliably.</span></div>
+        <div class="sp l"><img class="l" src="/assets/projects/2026_scaling-moe/blog/img/exp-lr.png" width="1450" height="882" alt="Validation loss against learning rate under MSSP for widths 256 to 2048, with many fine-grained experts and many large experts; the stars marking the best learning rate line up across widths, and larger models reach lower loss."><span class="subcap"><b>(b)</b> The optimal learning rate transfers across scales under MSSP.</span></div>
+      </div>
+      <figcaption><b>Figure 1</b> (a, b), repeated from the top. <b>(a)</b> Performance against total training compute under MSSP (solid) and μP (dashed), for SGD and Adam, with MLP MoEs on TinyImageNet. <b>(b)</b> Learning-rate sweeps under MSSP for GPT MoEs trained with Adam for 2.5B tokens, with many fine-grained experts and with many large experts; ★ marks the best learning rate at each scale.</figcaption>
+    </figure>
+
+    <h3 class="navy" id="arbitrary"><span class="h3t">MSSP along <u>arbitrary scaling paths</u></span></h3>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-14">
+      <svg class="gmap" viewBox="0 0 470 345" role="img" aria-label="A map of scaling paths at fixed sparsity, with the number of experts M on the horizontal axis and the granularity G = N/N_e on the vertical axis, both from order one to order N. Few large experts sit at the bottom left, many large experts at the bottom right, and many fine-grained experts at the top right; paths in between lie inside. MSSP exists below the diagonal ρM ≍ G; above it, hatched, there is no MSSP: too little active capacity." style="width:100%;height:auto;display:block;font-family:'Helvetica Neue',Helvetica,Inter,Arial,sans-serif">
+  <defs>
+    <pattern id="gmhatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#E3DACA"/>
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#ABA597" stroke-width="1.2"/>
+    </pattern>
+    <marker id="gmarr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3D405B"/></marker>
+  </defs>
+  <polygon points="70,276 70,34 440,34" fill="url(#gmhatch)"/>
+  <polygon points="70,276 440,276 440,34" fill="#E07A5F" fill-opacity="0.2"/>
+  <line x1="70" y1="276" x2="440" y2="34" stroke="#E07A5F" stroke-width="3"/>
+  <line x1="70" y1="276" x2="458" y2="276" stroke="#3D405B" stroke-width="1.5" marker-end="url(#gmarr)"/>
+  <line x1="70" y1="276" x2="70" y2="16" stroke="#3D405B" stroke-width="1.5" marker-end="url(#gmarr)"/>
+  <text x="255" y="333" text-anchor="middle" font-size="18" fill="#22253A">number of experts <tspan font-style="italic">M</tspan></text>
+  <text x="70" y="300" text-anchor="middle" font-size="14" fill="#3D405B">Θ(1)</text>
+  <text x="440" y="300" text-anchor="middle" font-size="14" fill="#3D405B">≍ <tspan font-style="italic">N</tspan></text>
+  <text transform="translate(24 155) rotate(-90)" text-anchor="middle" font-size="18" fill="#22253A">granularity <tspan font-style="italic">G</tspan> = <tspan font-style="italic">N</tspan>/<tspan font-style="italic">N</tspan><tspan font-size="12" dy="4" font-style="italic">e</tspan></text>
+  <text x="60" y="281" text-anchor="end" font-size="14" fill="#3D405B">Θ(1)</text>
+  <text x="60" y="40" text-anchor="end" font-size="14" fill="#3D405B">≍ <tspan font-style="italic">N</tspan></text>
+  <text x="162" y="92" text-anchor="middle" font-size="20" font-weight="700" fill="#3D405B">no MSSP</text>
+  <text x="162" y="116" text-anchor="middle" font-size="16" fill="#3D405B"><tspan font-style="italic">ρM</tspan> ≪ <tspan font-style="italic">G</tspan></text>
+  <text x="162" y="137" text-anchor="middle" font-size="13.5" fill="#3D405B">too little active capacity</text>
+  <text x="355" y="200" text-anchor="middle" font-size="20" font-weight="700" fill="#E07A5F">MSSP exists</text>
+  <text x="355" y="224" text-anchor="middle" font-size="16" fill="#E07A5F"><tspan font-style="italic">ρM</tspan> ≳ <tspan font-style="italic">G</tspan></text>
+  <text x="300" y="117" dy="-5" text-anchor="middle" font-size="14" fill="#C4614A" transform="rotate(-33.2 300 117)"><tspan font-style="italic">ρM</tspan> ≍ <tspan font-style="italic">G</tspan></text>
+  <circle cx="70" cy="276" r="8" fill="#884221"/>
+  <text x="108" y="268" font-size="15" font-weight="700" fill="#884221">few large experts</text>
+  <circle cx="440" cy="276" r="8" fill="#3D405B"/>
+  <text x="430" y="264" text-anchor="end" font-size="15" font-weight="700" fill="#3D405B">many large experts</text>
+  <circle cx="440" cy="34" r="8" fill="#E07A5F"/>
+  <text x="426" y="22" text-anchor="end" font-size="15" font-weight="700" fill="#E07A5F">many fine-grained experts</text>
+</svg>
+      <figcaption><b>Figure 14.</b> MSSP along arbitrary scaling paths at fixed sparsity <i>ρ</i>, schematically, as <i>N</i>&nbsp;→&nbsp;∞.</figcaption>
+    </figure>
+
+    <p><b class="runin">Fixed sparsity.</b> We started by deriving MSSP for the canonical paths, which allowed us to derive a generalized MSSP for arbitrary scaling paths. <a class="xref" href="#fig-14">Figure&nbsp;14</a> shows a map of scaling paths at fixed sparsity: on the horizontal axis, the number of experts, and on the vertical axis, the granularity. Each point on this map defines a scaling path, and our three canonical paths are the coloured points.</p>
+
+
+    <div class="kq" id="result4"><span class="lab">Result 4.</span> With shared initialization within groups of experts, an MSSP exists along a scaling path <b>if and only if <span class="nw"><i>ρ</i><i>M</i> ≳ <i>G</i></span></b>.</div>
+
+    <p>The condition says that the number of active experts, <i>ρ</i><i>M</i>, is at least of the order of the granularity, or equivalently, that the active experts are together at least as wide as the residual stream. In <a class="xref" href="#fig-14">Figure&nbsp;14</a>, this is the region below the diagonal. Above it, no initialization balances the coherent and fluctuating contributions to the aggregate.</p>
+
+    <div class="kq" id="result5"><span class="lab">Result 5.</span> Along every scaling path with <span class="nw"><i>ρ</i><i>M</i> ≳ <i>G</i></span>, the MSSP in <a class="xref" href="#mssp-table">Table&nbsp;1</a> (last column) satisfies <span class="mulab sm">MSSP-1</span> to <span class="mulab sm">MSSP-3</span> for SGD, Adam, and Muon.</div>
+
+    <p>This MSSP partitions the experts into about <i>G</i> groups, as many as the granularity: within each group, the experts share their initial weights, and across groups they remain independent. The initialization variance of the expert outputs is amplified by <i>G</i> compared to μP, from <i>G</i>/<i>N</i> to <i>G</i><sup>2</sup>/<i>N</i>. This interpolates between the canonical paths: independent experts with variance <i>M</i><i>G</i>/<i>N</i> with many fine-grained experts, where <i>G</i> ≍ <i>M</i>, and fully shared experts with variance <i>G</i>/<i>N</i> with many large experts, where <i>G</i> ≍ 1 and a single group suffices. In addition, MSSP initializes the router at zero whenever the number of active experts <i>ρ</i><i>M</i> grows more slowly than <i>N</i>, as with few large experts. Beyond these changes, the learning rates and Adam’s <i>ε</i> are as for μP (<a class="xref" href="#mssp-table">Table&nbsp;1</a>, last column).</p>
+
+    <p>Since every group contributes <i>N<sub>e</sub></i> independent hidden neurons, the MoE layer under MSSP has about <i>G</i>·<i>N<sub>e</sub></i>&nbsp;=&nbsp;<i>N</i> independent hidden neurons at initialization, as many as a dense layer of the residual width, however finely its hidden layer is split into experts. <a href="#result4">Result 4</a> admits the same reading: the active experts must be numerous enough to reach every group, <span class="nw"><i>ρ</i><i>M</i> ≳ <i>G</i></span>.</p>
+
+    </div>
+
+    <div>
+    <p style="margin:0 0 0.6rem">For instance, at fixed sparsity <i>ρ</i>:</p>
+    <div class="paths two" aria-label="Examples of arbitrary scaling paths">
+      <div class="path p-mid"><span class="nm">Fewer, wider experts</span><span class="mx"><i>M</i> ≍ <i>N</i><sup>1/2</sup>, &nbsp;<i>G</i> ≍ 1</span><span class="ds">A single group: all experts share their initialization, and the router is initialized at zero.</span></div>
+      <div class="path p-mid"><span class="nm">Balanced growth</span><span class="mx"><i>M</i> ≍ <i>N</i><sup>3/4</sup>, &nbsp;<i>G</i> ≍ <i>N</i><sup>1/4</sup></span><span class="ds">The experts share their initialization in about <i>N</i><sup>1/4</sup> groups, and the router is initialized at zero.</span></div>
+      <div class="path p-mid"><span class="nm">More, narrower experts</span><span class="mx"><i>M</i> ≍ <i>N</i>, &nbsp;<i>G</i> ≍ <i>N</i><sup>1/2</sup></span><span class="ds">The experts share their initialization in about <i>N</i><sup>1/2</sup> groups, and since <i>ρ</i><i>M</i> ≍ <i>N</i>, the router is initialized as in μP.</span></div>
+      <div class="path p-none"><span class="nm">Too little active capacity</span><span class="mx"><i>M</i> ≍ <i>N</i><sup>1/2</sup>, &nbsp;<i>G</i> ≍ <i>N</i><sup>3/4</sup></span><span class="ds"><i>ρ</i><i>M</i> ≍ <i>N</i><sup>1/2</sup> ≪ <i>G</i>: no MSSP exists.</span></div>
+    </div>
+    </div>
+
+
+    <h3 class="navy" id="sparsity"><span class="h3t">Increasing sparsity <span class="nt"><i>ρ</i> → 0</span></span></h3>
+
+    <div class="axrow flip">
+    <p>For increasing sparsity, where the fraction of active experts vanishes, <span class="nw"><i>ρ</i> → 0</span>, for instance when the number of active experts stays fixed while the number of experts grows (<a class="xref" href="#fig-sparseanim">Figure&nbsp;15</a>), we derived MSSP heuristically, and refined coordinate checks on such a path, for MLPs with Adam and for Transformers with Muon, support it (<a class="xref" href="#fig-15">Figure&nbsp;16</a>). So <span class="k">MSSP covers arbitrary scaling paths</span> in the width, the number of experts, the granularity, and the sparsity, whenever <i>ρ</i><i>M</i> ≳ <i>G</i>.</p>
+
+    <figure class="sidefig" id="fig-sparseanim">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/moe-sparse.png" width="1300" height="1040" alt="The MoE block with increasing sparsity: the router and the experts grow, M → ∞, the expert width and the width grow, N_e → ∞ and N → ∞, while the number of active experts, in coral, stays fixed, K ∈ Θ(1).">
+      <figcaption><b>Figure 15.</b> The MoE block with increasing sparsity: the number of active experts <i>K</i> stays fixed while <i>N</i> and <i>M</i> grow at fixed granularity, so that the fraction <i>ρ</i> = <i>K</i>/<i>M</i> of active experts vanishes.</figcaption>
+    </figure>
+    </div>
+
+    <figure id="fig-15">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/muon-sparse.png" width="1661" height="426" alt="Two panels, first and last MoE layer: scaling exponents of the initialization, propagating, effective-update, and aggregated terms against the training step for Muon with MSSP on a path with K = 4 fixed; all stay close to zero.">
+      <figcaption><b>Figure 16.</b> Muon with MSSP on an extremely sparse path, with <i>K</i> = 4 active experts while <i>N</i> and <i>M</i> grow at fixed granularity (GPT MoEs): the scaling exponent of each aggregated term in the first (left) and last (right) MoE layer, for widths <i>N</i> from 256 to 2048. An exponent of zero means order one.</figcaption>
+    </figure>
+
+    <h3 class="navy" id="depth"><span class="h3t">Scaling depth <i>L</i></span></h3>
+
+    <figure class="depthfig" id="fig-depthanim">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/transformer-depth.png" width="1637" height="435" alt="The Transformer block of Figure 2, repeated L times with L → ∞: RMS norm, attention, and the residual addition, then RMS norm, the MoE block, and the residual addition; the attention and MoE branches are each scaled by 1/L before they are added to the residual stream.">
+      <figcaption><b>Figure 2</b> (top), repeated, with <i>L</i>&nbsp;→&nbsp;∞: every residual branch, attention and MoE, is scaled by 1/<i>L</i>, so that the <i>L</i> blocks together change the residual stream by an order-one amount.</figcaption>
+    </figure>
+
+    <div class="axrow flip">
+    <p>Existing depth analyses compose naturally with our analysis of MoEs. With MSSP in every MoE block and the residual branches scaled by 1/<i>L</i> (<a class="xref" href="#fig-depthanim">Figure&nbsp;2</a>), the infinite-depth limit is well-defined <span class="cite cites">[<a class="cn" href="#r-bordelon">20</a>, <a class="cn" href="#r-dey">21</a>]</span>. The optimal learning rate then also transfers across depths (<a class="xref" href="#fig-16">Figure&nbsp;17</a>).</p>
+
+    <figure class="sidefig" id="fig-16">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/exp-depth.png" width="700" height="708" alt="Validation loss against learning rate for depths 8 to 128 under 1/L residual scaling; the best learning rate, marked by stars, lines up across depths.">
+      <figcaption><b>Figure 17.</b> HP transfer with depth under 1/<i>L</i> residual scaling (GPT MoEs).</figcaption>
+    </figure>
+    </div>
+
+    <h2 id="practice">Using MSSP in practice</h2>
+
+    <p>This section is a step-by-step guide to using MSSP when training an MoE. Throughout, <i>N</i> denotes the width, <i>L</i> the depth, <i>M</i> the number of experts, <i>G</i> = <i>N</i>/<i>N<sub>e</sub></i> the granularity, with <i>N<sub>e</sub></i> the expert width, and <i>ρ</i> = <i>K</i>/<i>M</i> the sparsity, with <i>K</i> the number of active experts (see <a href="#axes">scaling axes and scaling paths</a>).</p>
+
+    <h3 class="navy" id="step-path"><span class="h3t">1. Choose a non-degenerate scaling path</span></h3>
+
+    <p>MSSP prescribes how to scale every hyperparameter along <span class="k">any scaling path</span> (<a class="xref" href="#mssp-table">Table&nbsp;1</a>). The only requirement at this stage is therefore that the path is non-degenerate, that is, that it admits an MSSP. By <a href="#result4">Result 4</a>, this is the case <span class="k">if and only if <span class="nw"><i>ρ</i><i>M</i> ≳ <i>G</i></span></span>, i.e., if the number of active experts grows at least as fast as the granularity, or equivalently, the active experts are together at least as wide as the residual stream, <span class="nw"><i>K</i>·<i>N<sub>e</sub></i> ≳ <i>N</i></span>. Along a path on which <i>ρ</i><i>M</i> grows more slowly than <i>G</i>, every parameterization in our class leads to degenerate dynamics at sufficient scale.</p>
+
+    <p>At fixed sparsity, the condition requires the number of experts to grow at least as fast as the granularity (<a class="xref" href="#fig-14">Figure&nbsp;14</a>), which all three canonical paths satisfy. For instance, increasing the granularity at a fixed number of experts eventually violates the condition, since the number of active experts <i>ρ</i><i>M</i> then remains fixed. In contrast, increasing the number of experts together with the granularity, as along the path with many fine-grained experts, keeps <span class="nw"><i>ρ</i><i>M</i> ≍ <i>G</i></span> and therefore admits an MSSP.</p>
+
+    <p>With increasing sparsity, <span class="nw"><i>ρ</i> → 0</span>, it is the number of active experts <i>ρ</i><i>M</i>, rather than the number of experts, that must grow at least as fast as the granularity. For instance, increasing the number of experts at a fixed number of active experts admits an MSSP, provided that the granularity also remains fixed (<a class="xref" href="#fig-sparseanim">Figure&nbsp;15</a>). Increasing the granularity along such a path, however, eventually violates the condition unless the number of active experts grows accordingly.</p>
+
+    <p>Beyond prescribing how every hyperparameter scales along a given path, MSSP provides <span class="k">a principled basis for deriving compute-optimal scaling laws</span>, which we discuss at the <a href="#scaling-laws">end of this section</a>.</p>
+
+    <h3 class="navy" id="step-hp"><span class="h3t">2. Set the hyperparameters along the path</span></h3>
+
+    <p><a class="xref" href="#mssp-table">Table&nbsp;1</a> specifies how every hyperparameter of the MoE block scales with <i>N</i>, <i>M</i>, <i>G</i>, <i>ρ</i>, and <i>L</i> under MSSP, for SGD, Adam, and Muon. Specifically, this entails the following.</p>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-17">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/exp-diversity.png" width="800" height="655" alt="Expert output cosine distance against the training step for many large experts, under μP with independent initialization and MSSP with tied initialization; MSSP reaches the same or higher diversity after a few hundred steps.">
+      <figcaption><b>Figure 18.</b> Expert diversity under MSSP with many large experts (GPT MoEs).</figcaption>
+    </figure>
+
+    <ul class="prac">
+      <li><b>Shared initialization.</b> Partition the experts into as many groups as the granularity <i>G</i> = <i>N</i>/<i>N<sub>e</sub></i>, up to a constant. The experts within a group share their initial weights, and different groups are initialized independently. With many large experts, all experts share their initialization, and with many fine-grained experts, every expert is initialized independently. <span class="k">Sharing the initialization does not harm the diversity of the experts</span>, since top-<i>K</i> routing sends different tokens to different experts, which then separate during training. Indeed, in our experiments, MSSP even exceeds the expert diversity of μP after about 600 steps (<a class="xref" href="#fig-17">Figure&nbsp;18</a>).</li>
+      <li><b>Router.</b> Initialize the router at zero whenever the number of active experts grows more slowly than the width, <i>ρ</i><i>M</i> = <i>o</i>(<i>N</i>), and otherwise with standard deviation <i>N</i><sup>−1/2</sup>.</li>
+      <li><b>Aggregation.</b> With sigmoid routing, as in our experiments, scale the sum over the selected experts by 1/<i>K</i>. Renormalizing the selected gates to sum to one, as in DeepSeek-V3, Qwen3, and GLM-4.5, provides this factor implicitly, and so does a softmax over the selected experts only, as in Mixtral and gpt-oss.</li>
+      <li><b>Depth.</b> Scale the residual branches by 1/<i>L</i>, following CompleteP <span class="cite cites">[<a class="cn" href="#r-dey">21</a>]</span>.</li>
+      <li><b>Learning rates.</b> With Adam, scale the learning rate of every weight matrix as (fan-in)<sup>−1</sup>, as in μP. With Muon, scale every update by (fan-out/fan-in)<sup>1/2</sup>, and orthogonalize each expert as its own matrix. Orthogonalizing the stacked expert tensor couples the experts and, after a shared initialization, shrinks the update of each expert by about <i>M</i><sup>−1/2</sup>.</li>
+      <li><b>Weight decay.</b> PyTorch’s AdamW multiplies the weight decay by the learning rate. To keep the effective decay independent of scale, divide the weight decay of each parameter group by its learning-rate multiplier.</li>
+      <li><b>Adam’s <i>ε</i>.</b> Scale <i>ε</i> per layer type, as in <a class="xref" href="#mssp-table">Table&nbsp;1</a>. The gradient entries of the expert weights decay faster with scale than those of dense layers (<a class="xref" href="#fig-18">Figure&nbsp;19</a>), and their <i>ε</i> scales accordingly (<a class="xref" href="#mssp-table">Table&nbsp;1</a>).</li>
+    </ul>
+    </div>
+
+    <figure class="mid" id="fig-18">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/grad-exponents.png" width="1500" height="526" alt="Scaling exponents of the gradient RMS of each weight type over 1000 training steps under MSSP, with many fine-grained experts (left) and many large experts (right). The output layer stays at zero, the input and router weights at minus one, the expert output weights at minus two on both paths, and the expert input weights at minus one with many fine-grained experts and minus two with many large experts.">
+      <figcaption><b>Figure 19.</b> The gradient entries of the expert weights decay faster than those of dense layers. Scaling exponents of the gradient RMS of each weight type during training under MSSP, for MLP MoEs trained with Adam, widths <i>N</i> from 256 to 2048, four seeds. The input and router gradients decay as <i>N</i><sup>−1</sup>, as in a dense network. The expert output gradients decay as <i>N</i><sup>−2</sup> on both paths, and the expert input gradients as <i>N</i><sup>−1</sup> with many fine-grained experts and as <i>N</i><sup>−2</sup> with many large experts.</figcaption>
+    </figure>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-eps">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/eps-crossing.png" width="1120" height="960" alt="Gradient RMS of the expert output weights against the width N on log-log axes, one line per MoE layer, decaying as N to the minus 1.85 and extrapolated beyond N = 2048; the lines cross the global Adam epsilon of 10 to the minus 8 between widths 4096 and 8192, while the MSSP layerwise epsilon, decaying as N to the minus 2, stays far below the gradients.">
+      <figcaption><b>Figure 20.</b> A global <i>ε</i> eventually exceeds the gradient entries of the expert output weights. Gradient RMS of the expert output weights of each MoE layer under MSSP with many large experts (GPT MoEs, widths 256 to 2048, four seeds, steps 91 to 100 within the warmup), with least-squares fits extrapolated beyond <i>N</i>&nbsp;=&nbsp;2048 (dotted). They cross the global <i>ε</i>&nbsp;=&nbsp;10<sup>−8</sup> at a width of about 4500, whereas the layerwise <i>ε</i> of MSSP decays with them (Figure 6D of the paper).</figcaption>
+    </figure>
+    <p><strong>This is not merely an asymptotic concern.</strong> With the common global <i>ε</i> = 10<sup>−8</sup>, the gradient entries of the expert output weights cross <i>ε</i> at a width of about 4500 (<a class="xref" href="#fig-eps">Figure&nbsp;20</a>), and at even smaller widths later in training, beyond which the expert updates vanish. When we mimic larger scale by increasing <i>ε</i>, a global <i>ε</i> entangles the update exponents and reduces feature and router learning with scale, whereas the layerwise <i>ε</i> preserves them (see Figures G.46 and G.47 of the paper). To avoid underflow, one can scale up the gradients or Adam’s moments rather than shrinking <i>ε</i> to tiny values.</p>
+    </div>
+
+    <figure class="xtfig" id="mssp-table">
+      <div class="tblwrap">
+        <table class="tbl">
+          <thead>
+          <tr><th scope="col">Weight</th><th scope="col">Few large experts<span class="rg"><i>N</i> grows<br><i>M</i>, <i>G</i>, <i>ρ</i> fixed</span></th><th scope="col">Many fine-grained experts<span class="rg"><i>N</i>, <i>M</i>, <i>G</i> co-scale<br><i>ρ</i> fixed</span></th><th scope="col">Many large experts<span class="rg"><i>N</i>, <i>M</i> co-scale<br><i>G</i>, <i>ρ</i> fixed</span></th><th scope="col">General path<span class="rg"><i>ρ</i><i>M</i> ∈ Ω(<i>G</i>)</span></th></tr>
+          </thead>
+          <tbody>
+          <tr class="grp"><td colspan="5">Initialization (standard deviation)</td></tr>
+          <tr><td>Expert groups</td><td><i>M</i></td><td><i>M</i></td><td class="mssp">1</td><td class="mssp">≍ <i>G</i></td></tr>
+          <tr><td>Router</td><td class="mssp">0</td><td><i>N</i><sup>−1/2</sup></td><td><i>N</i><sup>−1/2</sup></td><td>0 if <i>ρ</i><i>M</i> = o(<i>N</i>), else <i>N</i><sup>−1/2</sup></td></tr>
+          <tr><td>Expert in</td><td><i>N</i><sup>−1/2</sup></td><td><i>N</i><sup>−1/2</sup></td><td class="mssp"><i>N</i><sup>−1/2</sup>, tied</td><td class="mssp"><i>N</i><sup>−1/2</sup>, tied in groups</td></tr>
+          <tr><td>Expert out</td><td><i>G</i><sup>1/2</sup><i>N</i><sup>−1/2</sup></td><td class="mssp"><i>M</i><sup>1/2</sup><i>G</i><sup>1/2</sup><i>N</i><sup>−1/2</sup></td><td class="mssp"><i>G</i><sup>1/2</sup><i>N</i><sup>−1/2</sup>, tied</td><td class="mssp"><i>G</i> <i>N</i><sup>−1/2</sup>, tied in groups</td></tr>
+          <tr class="grp"><td colspan="5">SGD learning rate</td></tr>
+          <tr><td>Router</td><td><i>N</i><sup>−1</sup></td><td><i>M</i> <i>N</i><sup>−1</sup></td><td>1</td><td><i>M</i> <i>N</i><sup>−1</sup></td></tr>
+          <tr><td>Expert in</td><td>1</td><td><i>M</i> <i>N</i><sup>−1</sup></td><td><i>M</i></td><td><i>M</i> <i>G</i><sup>−1</sup></td></tr>
+          <tr><td>Expert out</td><td>1</td><td><i>M</i> <i>N</i></td><td><i>M</i></td><td><i>M</i> <i>G</i></td></tr>
+          <tr class="grp"><td colspan="5">Adam learning rate</td></tr>
+          <tr><td>Router, expert in, expert out</td><td colspan="4">(fan-in)<sup>−1</sup></td></tr>
+          <tr class="grp"><td colspan="5">Adam <span class="nc">ε</span></td></tr>
+          <tr><td>Router</td><td><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td></tr>
+          <tr><td>Expert in</td><td><i>N</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>N</i><sup>−1</sup><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>G</i> <i>N</i><sup>−1</sup><i>L</i><sup>−1</sup></td></tr>
+          <tr><td>Expert out</td><td><i>N</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>N</i><sup>−1</sup><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>N</i><sup>−1</sup><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>N</i><sup>−1</sup><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td></tr>
+          <tr class="grp"><td colspan="5">Muon learning rate</td></tr>
+          <tr><td>Router, expert in, expert out</td><td colspan="4">(fan-out/fan-in)<sup>1/2</sup></td></tr>
+          <tr class="grp"><td colspan="5">Block</td></tr>
+          <tr><td>Aggregation</td><td colspan="4"><i>K</i><sup>−1</sup>, or gates renormalized over the top <i>K</i></td></tr>
+          <tr><td>Residual branch</td><td colspan="4"><i>L</i><sup>−1</sup></td></tr>
+          <tr class="grp"><td colspan="5">Load balancing</td></tr>
+          <tr><td>Aux loss<sup>†</sup>, z-loss</td><td colspan="4">average over layers</td></tr>
+          <tr><td>QB expert biases</td><td colspan="4">HP free</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figcaption><b>Table 1.</b> MSSP for SGD, Adam, and Muon, MoE weights. All other weights follow μP (hidden weights: initialization (fan-in)<sup>−1/2</sup>, learning rate (fan-in)<sup>−1</sup>, <i>ε</i> ∝ <i>N</i><sup>−1</sup><i>L</i><sup>−1</sup>). The fan-in of the expert output weights is the expert width <i>N<sub>e</sub></i>&nbsp;=&nbsp;<i>N</i>/<i>G</i>. Entries in colour are where MSSP departs from μP. Tied: all experts share their initial weights. Tied in groups: the experts share their initial weights within each group, with about <i>G</i> groups, where <i>G</i> = <i>N</i>/<i>N<sub>e</sub></i> is the granularity, and are independent across groups. Under Muon, each update is scaled by (fan-out/fan-in)<sup>1/2</sup> and the base learning rate stays fixed across scales. <i>ε</i> drops out, and the initialization, tying, and block rules are the same as for Adam. The factors <i>M</i> arise because each expert receives a fraction <i>ρ</i> = <i>K</i>/<i>M</i> of the tokens, each weighted by 1/<i>K</i> in the aggregation, while the loss averages over all <i>B</i> tokens of the batch. In the extremely sparse setting, <span class="nw"><i>ρ</i> → 0</span>, this implicitly assumes that every expert receives many tokens per batch, <span class="nw"><i>B</i><i>ρ</i> ≫ 1</span>. Only then does the number of tokens routed to an expert concentrate around its expected share <i>B</i><i>ρ</i> of the batch. If an expert instead receives only a few tokens, its gradient scales as (<i>BK</i>)<sup>−1</sup> rather than <i>M</i><sup>−1</sup>, and <i>M</i> is replaced by <i>K</i>, as in a theory with a fixed batch size. This assumption holds in practice: with 10<sup>6</sup> tokens per batch, <i>K</i> = 8, and <i>M</i> = 384, each expert receives about 2 × 10<sup>4</sup> tokens per step. <sup>†</sup>On normalized scores, as in DeepSeek-V3 <span class="cite cites">[<a class="cn" href="#r-dsv3">6</a>]</span>.</figcaption>
+    </figure>
+
+    <h3 class="navy" id="step-lb"><span class="h3t">3. Load balancing</span></h3>
+
+    <p>The load-balancing terms also have to be scaled with the architecture. For an auxiliary loss on normalized scores, the weight scales as <i>λL</i><sup>−1</sup>, that is, the loss is averaged rather than summed over layers, and likewise the router z-loss. QB expert biases have no weight to scale.</p>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-19">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/lb-qb-aux-v2.png" width="932" height="966" alt="Validation loss against learning rate under MSSP with many large experts and QB expert biases, for widths 256 to 2048, with stars at the best learning rate. Dotted horizontal lines, the best loss with an auxiliary loss on unnormalized sigmoid scores, lie increasingly above the QB curves as the scale grows. Dashed lines, the best loss with an auxiliary loss on normalized scores, coincide with the QB optimum at every scale.">
+      <figcaption><b>Figure 21.</b> Learning-rate sweeps with QB expert biases (solid, darker is wider, ★ best learning rate) under MSSP with many large experts (GPT MoEs, 2.5B tokens). Horizontal lines: the best loss with an auxiliary loss on unnormalized (dotted) and normalized (dashed) sigmoid scores.</figcaption>
+    </figure>
+
+    <p>In our experiments, we compared three load-balancing losses: the Switch-style auxiliary loss <span class="cite cites">[<a class="cn" href="#r-switch">1</a>]</span> applied directly to unnormalized sigmoid scores, the same loss applied to normalized scores, as in DeepSeek-V3 <span class="cite cites">[<a class="cn" href="#r-dsv3">6</a>]</span>, and QB expert biases <span class="cite cites">[<a class="cn" href="#r-qb">22</a>]</span>. While QB outperforms the auxiliary loss on unnormalized scores, with a gap that grows with scale, in line with existing literature <span class="cite cites">[<a class="cn" href="#r-wang">23</a>]</span>, <span class="k">the auxiliary loss on normalized scores matches the validation loss of QB at every scale</span> (<a class="xref" href="#fig-19">Figure&nbsp;21</a>). The underlying mechanism is rather simple. Shifting all router logits down by the same amount leaves the top-<i>K</i> selection, and hence the load, unchanged, but it decreases every sigmoid score. The auxiliary loss on unnormalized scores therefore has a degenerate direction, along which it decreases without any change in the balance, and as a consequence, it drives the router logits down over the course of training, even when the load is perfectly balanced. Normalizing the scores, which then sum to one for every token, clearly removes this degeneracy. This suggests that the gap reported by Wang et&nbsp;al. <span class="cite cites">[<a class="cn" href="#r-wang">23</a>]</span> may, at least in part, be attributed to the unnormalized baseline rather than to the balancing mechanism itself. Nonetheless, while we observe no performance gap between the normalized auxiliary loss and QB, QB has the practical advantage that it introduces no hyperparameter that must be tuned or rescaled.</p>
+    </div>
+
+    <h3 class="navy" id="step-tune"><span class="h3t">4. Tune multipliers, once at small scale</span></h3>
+
+    <p>The scaling rules fix how every hyperparameter changes with scale, but not its constant. These constants, the global learning rate and the layerwise multipliers of the initialization and the learning rate, are a finite-size calibration. We tune them once on the base model and keep them fixed as the model grows.</p>
+
+    <p>For MoEs, this calibration matters more than for dense networks, since the natural scales of their layers typically differ by orders of magnitude: for instance, the gradient entries of the expert output weights decay as <i>N</i><sup>−2</sup>, whereas those of most other layers decay as <i>N</i><sup>−1</sup> (<a class="xref" href="#fig-18">Figure&nbsp;19</a>). Indeed, in our MLP MoEs, some optimal multipliers differ from one by as much as six orders of magnitude. Similarly, in our Transformer MoEs, the tuned learning-rate multiplier of the expert output weights is 128 with many large experts and 8192 with many fine-grained experts. In practice, we find that it suffices to tune one learning-rate multiplier per weight type, together with a global initialization multiplier and the global learning rate. Blake et&nbsp;al. discuss which multipliers are typically tuned <span class="cite cites">[<a class="cn" href="#r-umup">24</a>]</span>.</p>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-mult">
+<svg class="multfig" viewBox="0 0 360 250" role="img" aria-label="Sketch: contours of equal loss over the log learning rate and the log of one multiplier for three widths, darker is wider, all sharing one optimum (star). A learning-rate sweep at the tuned multiplier passes through the optimum for every width. A sweep at an untuned multiplier crosses each contour at a different place, so the best learning rate along it, at the middle of each crossing, drifts with width." style="width:100%;height:auto;display:block;font-family:'Helvetica Neue',Helvetica,Inter,Arial,sans-serif">
+<defs><marker id="mfarr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#C4614A"/></marker></defs>
+<polyline points="249.2,142.8 250.4,140.5 251.3,138.1 251.9,135.5 252.2,132.8 252.2,130.0 251.9,127.1 251.3,124.2 250.3,121.1 249.1,118.0 247.6,114.8 245.8,111.7 243.7,108.5 241.3,105.3 238.7,102.2 235.9,99.1 232.8,96.0 229.5,93.0 226.0,90.1 222.3,87.3 218.5,84.6 214.5,82.0 210.4,79.6 206.2,77.3 201.9,75.2 197.6,73.2 193.2,71.4 188.8,69.8 184.3,68.4 180.0,67.2 175.6,66.2 171.3,65.5 167.1,64.9 163.0,64.6 159.1,64.4 155.3,64.6 151.6,64.9 148.2,65.4 144.9,66.2 141.8,67.2 139.0,68.4 136.4,69.7 134.1,71.3 132.0,73.1 130.3,75.1 128.8,77.2 127.6,79.5 126.7,81.9 126.1,84.5 125.8,87.2 125.8,90.0 126.1,92.9 126.7,95.8 127.7,98.9 128.9,102.0 130.4,105.2 132.2,108.3 134.3,111.5 136.7,114.7 139.3,117.8 142.1,120.9 145.2,124.0 148.5,127.0 152.0,129.9 155.7,132.7 159.5,135.4 163.5,138.0 167.6,140.4 171.8,142.7 176.1,144.8 180.4,146.8 184.8,148.6 189.2,150.2 193.7,151.6 198.0,152.8 202.4,153.8 206.7,154.5 210.9,155.1 215.0,155.4 218.9,155.6 222.7,155.4 226.4,155.1 229.8,154.6 233.1,153.8 236.2,152.8 239.0,151.6 241.6,150.3 243.9,148.7 246.0,146.9 247.7,144.9 249.2,142.8" fill="none" stroke="#ABA9B8" stroke-width="1.7"/>
+<polyline points="286.4,110.0 286.1,106.4 285.4,102.9 284.3,99.4 282.6,95.9 280.5,92.5 278.0,89.2 275.0,86.0 271.6,82.9 267.8,80.0 263.6,77.2 259.1,74.5 254.2,72.1 249.0,69.8 243.5,67.7 237.7,65.8 231.7,64.1 225.5,62.7 219.1,61.4 212.6,60.5 205.9,59.7 199.2,59.2 192.4,59.0 185.6,59.0 178.8,59.2 172.1,59.7 165.4,60.5 158.9,61.4 152.5,62.7 146.3,64.1 140.3,65.8 134.5,67.7 129.0,69.8 123.8,72.1 118.9,74.5 114.4,77.2 110.2,80.0 106.4,82.9 103.0,86.0 100.0,89.2 97.5,92.5 95.4,95.9 93.7,99.4 92.6,102.9 91.9,106.4 91.6,110.0 91.9,113.6 92.6,117.1 93.7,120.6 95.4,124.1 97.5,127.5 100.0,130.8 103.0,134.0 106.4,137.1 110.2,140.0 114.4,142.8 118.9,145.5 123.8,147.9 129.0,150.2 134.5,152.3 140.3,154.2 146.3,155.9 152.5,157.3 158.9,158.6 165.4,159.5 172.1,160.3 178.8,160.8 185.6,161.0 192.4,161.0 199.2,160.8 205.9,160.3 212.6,159.5 219.1,158.6 225.5,157.3 231.7,155.9 237.7,154.2 243.5,152.3 249.0,150.2 254.2,147.9 259.1,145.5 263.6,142.8 267.8,140.0 271.6,137.1 275.0,134.0 278.0,130.8 280.5,127.5 282.6,124.1 284.3,120.6 285.4,117.1 286.1,113.6 286.4,110.0" fill="none" stroke="#6F7290" stroke-width="1.7"/>
+<polyline points="307.1,45.7 304.1,41.5 300.7,37.7 296.6,34.2 292.1,31.1 287.0,28.4 281.5,26.0 275.5,24.1 269.1,22.6 262.3,21.6 255.1,20.9 247.6,20.7 239.9,20.9 231.9,21.6 223.6,22.7 215.2,24.2 206.7,26.2 198.1,28.5 189.5,31.2 180.8,34.4 172.2,37.9 163.7,41.7 155.3,45.9 147.0,50.4 139.0,55.2 131.2,60.2 123.7,65.5 116.5,71.0 109.7,76.7 103.2,82.6 97.2,88.6 91.6,94.7 86.5,100.8 81.8,107.0 77.8,113.3 74.2,119.5 71.2,125.7 68.8,131.8 67.0,137.7 65.7,143.6 65.1,149.3 65.1,154.8 65.6,160.1 66.8,165.1 68.6,169.9 70.9,174.3 73.9,178.5 77.3,182.3 81.4,185.8 85.9,188.9 91.0,191.6 96.5,194.0 102.5,195.9 108.9,197.4 115.7,198.4 122.9,199.1 130.4,199.3 138.1,199.1 146.1,198.4 154.4,197.3 162.8,195.8 171.3,193.8 179.9,191.5 188.5,188.8 197.2,185.6 205.8,182.1 214.3,178.3 222.7,174.1 231.0,169.6 239.0,164.8 246.8,159.8 254.3,154.5 261.5,149.0 268.3,143.3 274.8,137.4 280.8,131.4 286.4,125.3 291.5,119.2 296.2,113.0 300.2,106.7 303.8,100.5 306.8,94.3 309.2,88.2 311.0,82.3 312.3,76.4 312.9,70.7 312.9,65.2 312.4,59.9 311.2,54.9 309.4,50.1 307.1,45.7" fill="none" stroke="#3D405B" stroke-width="2.1"/>
+<line x1="34" y1="110.0" x2="344" y2="110.0" stroke="#3D405B" stroke-width="1.2" stroke-dasharray="4 3"/>
+<line x1="34" y1="146.4" x2="344" y2="146.4" stroke="#E07A5F" stroke-width="2"/>
+<circle cx="213.0" cy="146.4" r="4.4" fill="#ABA9B8" stroke="#ECE3D0" stroke-width="1.2"/>
+<circle cx="189.0" cy="146.4" r="4.4" fill="#6F7290" stroke="#ECE3D0" stroke-width="1.2"/>
+<circle cx="165.0" cy="146.4" r="4.4" fill="#3D405B" stroke="#ECE3D0" stroke-width="1.2"/>
+<polygon points="189.0,102.5 191.0,107.3 196.1,107.7 192.2,111.0 193.4,116.1 189.0,113.4 184.6,116.1 185.8,111.0 181.9,107.7 187.0,107.3" fill="#884221"/>
+<text x="342" y="104.0" text-anchor="end" font-size="11" fill="#3D405B">tuned</text>
+<text x="342" y="161.4" text-anchor="end" font-size="11" fill="#C4614A">untuned</text>
+<line x1="215.0" y1="158.4" x2="163.0" y2="158.4" stroke="#C4614A" stroke-width="1.2" marker-end="url(#mfarr)"/>
+<line x1="34" y1="210" x2="344" y2="210" stroke="#3D405B" stroke-width="1.2"/>
+<line x1="34" y1="10" x2="34" y2="210" stroke="#3D405B" stroke-width="1.2"/>
+<text x="189.0" y="229" text-anchor="middle" font-size="12" fill="#22253A">log learning rate</text>
+<text x="24" y="110.0" text-anchor="middle" font-size="12" fill="#22253A" transform="rotate(-90 24 110.0)">log multiplier</text>
+<text x="42" y="247" font-size="11" fill="#5E5A5C">width</text>
+<line x1="82" y1="243" x2="104" y2="243" stroke="#ABA9B8" stroke-width="2.4"/>
+<line x1="112" y1="243" x2="134" y2="243" stroke="#6F7290" stroke-width="2.4"/>
+<line x1="142" y1="243" x2="164" y2="243" stroke="#3D405B" stroke-width="2.4"/>
+<text x="176" y="247" font-size="11" fill="#5E5A5C">darker is wider</text>
+</svg>
+      <figcaption><b>Figure 22.</b> An untuned multiplier can make a transferring optimum appear to shift (a sketch, not measured data). Contours of equal loss over the log learning rate and the log of one multiplier, for three widths that share the same optimum (star). Along a learning-rate sweep at the tuned multiplier, the best learning rate is the same for every width. Along a sweep at an untuned multiplier, it lies at the middle of each contour’s crossing and drifts with width.</figcaption>
+    </figure>
+    <p>For our Transformer MoEs, we tuned the learning-rate multipliers by coordinate descent at width 256, sweeping one multiplier at a time and accepting a change only if it improved the loss averaged over four seeds (see Appendix E.2.2 of the paper). The tuned multipliers improved the loss by more than 0.025 nats over all-one multipliers, and they are essential for clean transfer.</p>
+
+    <p>Furthermore, sufficient tuning at small scale is necessary to assess hyperparameter transfer. If some multipliers remain untuned, a learning-rate sweep evaluates the loss away from the joint optimum of all hyperparameters. As a consequence, the best learning rate along the sweep may appear to shift with scale, even when the joint optimum transfers (<a class="xref" href="#fig-mult">Figure&nbsp;22</a>). To ensure a fair comparison, we therefore tuned μP and MSSP to the same extent. In our MLP MoEs, both received the same tuning budget, and in our Transformer MoEs, both share the same learning-rate multipliers.</p>
+    </div>
+
+    <h3 class="navy" id="step-check"><span class="h3t">5. Verify before scaling up</span></h3>
+
+    <p>Before launching a large run, we recommend verifying the scaling with coordinate checks. Train models at a few scales along your path for a few steps within the warmup, with several seeds each and the hyperparameters of the base model. Then fit the scaling exponent of every contribution in <a class="xref" href="#whyfig">Figure&nbsp;9</a> by least squares in log-log space. Standard μP coordinate checks only verify the μ-desiderata, which μP satisfies even though it falls short, so one has to check <span class="mulab sm">MSSP-1</span> to <span class="mulab sm">MSSP-3</span> (Figures&nbsp;<a class="xref" href="#fig-cc">23</a> to <a class="xref" href="#fig-cc-agg">25</a>). For convenience, we have implemented these checks in our <a href="https://github.com/vankadara-lab/mssp-moe" target="_blank" rel="noopener">code</a>, together with <a href="https://github.com/vankadara-lab/mssp-moe/blob/main/mlp-moe-experiments/run_full_coordinate_check.py" target="_blank" rel="noopener">a script</a> that runs them across scales and seeds.</p>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-cc">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/cc2-forward-v2.png" width="1236" height="1156" alt="Scaling exponents of the propagating update (top) and the effective update (bottom) of the input, router, expert-in, expert-out, and output layers over 1000 steps under MSSP, MLP MoEs with many fine-grained experts and Adam; all stay near zero, except the propagating update of the expert output layer, which sits on its predicted value of one half.">
+      <figcaption><b>Figure 23.</b> Coordinate check of <span class="mulab sm">MSSP-1</span> (forward) under MSSP: the scaling exponents of the propagating update ‖<i>W</i><sub>0</sub>Δ<i>x</i>‖ (top) and the effective update ‖Δ<i>W</i>&#8202;<i>x</i>‖ (bottom) of every layer type. The propagating update of the expert output layer follows its predicted exponent 1/2, dashed (MLP MoEs with many fine-grained experts, Adam, soft routing, last layer initialized at zero, widths <i>N</i> from 256 to 4096; Figure G.26 of the paper).</figcaption>
+    </figure>
+    <ul class="prac">
+      <li><b>Forward <span class="mulab sm">MSSP-1</span>.</b> The effective update <span class="nw c-eff">Δ<i>W</i><sub><i>t</i></sub>&#8202;<i>x</i><sub><i>t</i></sub></span> and the propagating update <span class="nw c-prop"><i>W</i><sub>0</sub>Δ<i>x</i><sub><i>t</i></sub></span> of every layer should be order one, where <span class="nw">Δ<i>h</i><sub><i>t</i></sub> = Δ<i>W</i><sub><i>t</i></sub>&#8202;<i>x</i><sub><i>t</i></sub> + <i>W</i><sub>0</sub>Δ<i>x</i><sub><i>t</i></sub></span> (<a href="https://github.com/vankadara-lab/mssp-moe/blob/main/mlp-moe-experiments/moe_logging.py#L366-L563" target="_blank" rel="noopener">code</a>). Given an order-one input, they verify the learning-rate and the initialization exponent of the layer, respectively. The one exception is the propagating update of the expert output layers with many fine-grained experts, which is meant to grow as √<i>M</i> ≍ <i>N</i><sup>1/2</sup> (<a class="xref" href="#fig-cc">Figure&nbsp;23</a>, top). Since the per-expert outputs enter the dynamics only through the aggregate, their impact nonetheless remains order one. Moreover, a fused kernel that computes each expert’s output with the unamplified weights, scales it by <i>φ</i><sub><i>i</i></sub>/√<i>M</i>, and accumulates it directly into the aggregate never materializes these large outputs. In our experiments, this was not necessary up to <i>M</i>&nbsp;=&nbsp;512, and all runs trained stably in BF16 with standard kernels.</li>
+    </ul>
+    </div>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-cc-bwd">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/cc2-backward-v2.png" width="1226" height="584" alt="Scaling exponents of the weight-gradient RMS of the input, router, expert-in, expert-out, and output layers over 1000 steps under MSSP: 0 for the output layer, minus one for the input and router, and minus two for the expert layers, on the dashed predicted lines.">
+      <figcaption><b>Figure 24.</b> Coordinate check of <span class="mulab sm">MSSP-2</span> (backward) under MSSP, same runs as <a class="xref" href="#fig-cc">Figure&nbsp;23</a>: the scaling exponents of the weight-gradient RMS of every layer type, with the predicted exponents dashed.</figcaption>
+    </figure>
+    <ul class="prac">
+      <li><b>Backward <span class="mulab sm">MSSP-2</span>.</b> The effective part <span class="nw c-eff">Δ<i>W</i><sup>⊤</sup>&#8202;𝛿<i>h</i></span> and the propagating part <span class="nw c-prop"><i>W</i><sub>0</sub><sup>⊤</sup>&#8202;𝛿<i>h</i></span> of the backward signal <span class="nw">𝛿<i>x</i> = Δ<i>W</i><sup>⊤</sup>&#8202;𝛿<i>h</i> + <i>W</i><sub>0</sub><sup>⊤</sup>&#8202;𝛿<i>h</i></span> of every layer should share a common scaling exponent, and the RMS of every weight gradient should follow its predicted exponent, between −2 and 0 depending on the layer and the path (<a href="https://github.com/vankadara-lab/mssp-moe/blob/main/mlp-moe-experiments/moe_logging.py#L572-L585" target="_blank" rel="noopener">code</a>; <a class="xref" href="#fig-cc-bwd">Figure&nbsp;24</a>).</li>
+    </ul>
+    </div>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-cc-agg">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/cc2-aggregation.png" width="1229" height="1148" alt="Top: scaling exponents of the initialization, propagating, effective-init, and effective-propagating terms of the aggregated output, all near zero. Bottom: scaling exponents of the propagating and effective-propagating terms of the gradient that reaches the input of the MoE block through the experts, both near minus one.">
+      <figcaption><b>Figure 25.</b> Coordinate check of <span class="mulab sm">MSSP-3</span> (aggregation) under MSSP, same runs as <a class="xref" href="#fig-cc">Figure&nbsp;23</a>. Top, forward: the scaling exponents of the terms of the aggregated output. Bottom, backward: the scaling exponents of the terms of the gradient that reaches the input of the MoE block through the experts, which follow <i>N</i><sup>−1</sup>; the initialization and effective-init terms vanish identically, because the last layer is initialized at zero.</figcaption>
+    </figure>
+    <ul class="prac">
+      <li><b>Aggregation <span class="mulab sm">MSSP-3</span>.</b> In every MoE layer, with <i>W</i><sup>2,<i>i</i></sup> and <i>W</i><sup>3,<i>i</i></sup> the input and output weights of expert <i>i</i>, <i>h</i><sup>2,<i>i</i></sup> its hidden representation, and <i>φ</i><sub><i>i</i></sub> its routing weight, the aggregation over the experts (<a class="xref" href="#whyfig">Figure&nbsp;9</a>) decomposes as<span style="display:block;text-align:center;margin:0.4rem 0"><span class="nw"><i>h</i><sup>agg</sup>(<i>t</i>) = Σ<sub><i>i</i></sub>&#8202;<i>φ</i><sub><i>i</i></sub>&#8202;<i>W</i><sup>3,<i>i</i></sup>(0)&#8202;<i>h</i><sup>2,<i>i</i></sup>(0)</span> <span class="nw">+ Σ<sub><i>i</i></sub>&#8202;<i>φ</i><sub><i>i</i></sub>&#8202;<i>W</i><sup>3,<i>i</i></sup>(0)&#8202;Δ<i>h</i><sup>2,<i>i</i></sup>(<i>t</i>)</span> <span class="nw">+ Σ<sub><i>i</i></sub>&#8202;<i>φ</i><sub><i>i</i></sub>&#8202;Δ<i>W</i><sup>3,<i>i</i></sup>(<i>t</i>)&#8202;<i>h</i><sup>2,<i>i</i></sup>(<i>t</i>),</span></span>the initialization, propagating, and effective terms, each of which should be order one (<a href="https://github.com/vankadara-lab/mssp-moe/blob/main/mlp-moe-experiments/moe_logging.py#L750-L817" target="_blank" rel="noopener">code</a>). Likewise, with <i>g</i><sup>2,<i>i</i></sup>(<i>t</i>) = ∇<sub><i>h</i><sup>2,<i>i</i></sup>(<i>t</i>)</sub><i>L</i> the gradient at the hidden representation of expert <i>i</i>, the gradient that reaches the input of the MoE block through the experts decomposes as<span style="display:block;text-align:center;margin:0.4rem 0"><span class="nw"><i style="text-decoration:overline;text-decoration-thickness:1px">δ</i><sup>1,exp</sup>(<i>t</i>) = Σ<sub><i>i</i></sub>&#8202;(<i>W</i><sup>2,<i>i</i></sup>(0))<sup>⊤</sup>&#8202;<i>g</i><sup>2,<i>i</i></sup>(0)</span> <span class="nw">+ Σ<sub><i>i</i></sub>&#8202;(<i>W</i><sup>2,<i>i</i></sup>(0))<sup>⊤</sup>&#8202;Δ<i>g</i><sup>2,<i>i</i></sup>(<i>t</i>)</span> <span class="nw">+ Σ<sub><i>i</i></sub>&#8202;(Δ<i>W</i><sup>2,<i>i</i></sup>(<i>t</i>))<sup>⊤</sup>&#8202;<i>g</i><sup>2,<i>i</i></sup>(<i>t</i>),</span></span>and its three terms should share a common scale, <i>N</i><sup>−1</sup>, like the gradient entries themselves (<a href="https://github.com/vankadara-lab/mssp-moe/blob/main/mlp-moe-experiments/moe_logging.py#L919-L983" target="_blank" rel="noopener">code</a>; <a class="xref" href="#fig-cc-agg">Figure&nbsp;25</a>). These are Eqs.&nbsp;(H.4) and (H.6) of the paper. In our Transformer MoEs, we checked this in the first and the last MoE layer. This is precisely where μP falls short (<a class="xref" href="#fig-10">Figure&nbsp;10</a>).</li>
+    </ul>
+    </div>
+
+
+    <p>Such a check is inexpensive, and it catches a wrong initialization or learning-rate exponent before any sweep is launched.</p>
+
+    <h3 class="navy" id="step-scale"><span class="h3t">6. Scale up</span></h3>
+
+    <p>With these steps in place, the hyperparameters tuned on the base model transfer across scales, including depth (Figures&nbsp;<a class="xref" href="#headline">1</a> and <a class="xref" href="#fig-16">17</a>), and performance improves monotonically with scale (<a class="xref" href="#fig-13">Figure&nbsp;13</a>). Moreover, MSSP outperforms standard scaling, even when the learning rate of standard scaling is tuned at every scale, and the improvement grows with scale (see Figure&nbsp;7 of the paper). Although every contribution to the training dynamics remains order one, the gradient entries still decay with scale (<a class="xref" href="#fig-18">Figure&nbsp;19</a>), which is why Adam’s <i>ε</i> must be scaled per layer type (<a class="xref" href="#step-hp">step&nbsp;2</a>).</p>
+
+    <h3 class="navy" id="scaling-laws"><span class="h3t">7. Compare scaling paths</span></h3>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-ladder">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/scaling-ladder.png" width="1554" height="1102" alt="Validation loss against active non-embedding parameters on a log axis. Dense μP Transformers (grey) at widths 256 to 4096 reach 2.39 at 1.6B active parameters. MoEs under MSSP lie below the dense line: few large experts (light blue) approach it at large scale, many fine-grained experts (medium blue) reach about 270M active parameters, and many large experts (dark blue) reach 2.36 at 1.2B active parameters.">
+      <figcaption><b>Figure 26.</b> Validation loss after 10B tokens against the number of active non-embedding parameters, for dense μP Transformers at widths 256 to 4096 and for GPT MoEs under MSSP along the three canonical paths (QB load balancing, one seed). With a fixed number of experts, the gain over the dense model diminishes with scale, whereas many fine-grained and many large experts perform similarly at matched active parameters.</figcaption>
+    </figure>
+    <p>Which of the non-degenerate paths should one choose? Empirical compute-optimal scaling laws aim to answer this question <span class="cite cites">[<a class="cn" href="#r-gran">4</a>, <a class="cn" href="#r-sparse">5</a>, <a class="cn" href="#r-ludz">25</a>, <a class="cn" href="#r-tian25">26</a>, <a class="cn" href="#r-li26">27</a>]</span>. They are, however, typically derived under standard scaling, under which every path is scale-dependent, though to different degrees, and the optimal learning rate shifts with the number of experts and the sparsity <span class="cite cites">[<a class="cn" href="#r-ludz">25</a>, <a class="cn" href="#r-tian26">28</a>]</span>. Such comparisons therefore favour the paths that standard scaling keeps stable, rather than the paths that perform best when scaled well. Indeed, standard scaling falls further behind MSSP with many fine-grained experts than with many large experts (<a class="xref" href="#headline">Figure&nbsp;1d</a>). MSSP removes this confound. <span class="k">Along every path with <span class="nw"><i>ρ</i><i>M</i> ≳ <i>G</i></span>, it keeps every contribution to the training dynamics order one, and hyperparameters tuned once at small scale transfer.</span> <a class="xref" href="#fig-ladder">Figure&nbsp;26</a> compares the canonical paths at matched active parameters. Keeping the number of experts fixed is suboptimal, and many large experts perform at least as well as many fine-grained experts, while avoiding their communication overhead. The optimal scaling of the sparsity requires further study.</p>
+    </div>
+
+
+    <div class="box tint" id="checklist">
+      <span class="tag">Checklist</span>
+      <ol class="check">
+        <li>Check that your scaling path keeps <span class="nw"><i>ρ</i><i>M</i> ≳ <i>G</i></span>.</li>
+        <li>Set the initialization, the learning rates, Adam’s <i>ε</i>, the aggregation, and the residual scaling as in <a class="xref" href="#mssp-table">Table&nbsp;1</a>, with the experts sharing their initialization in about <i>G</i> groups and the router at zero when <i>ρ</i><i>M</i> = <i>o</i>(<i>N</i>).</li>
+        <li>Balance the load with QB expert biases, or with an auxiliary loss on normalized scores, averaged over layers.</li>
+        <li>Tune the global learning rate and the layerwise multipliers once, on the base model.</li>
+        <li>Run coordinate checks of the forward, backward, and aggregation dynamics before scaling up.</li>
+      </ol>
+      <p>Our code is available on <a href="https://github.com/vankadara-lab/mssp-moe" target="_blank" rel="noopener">GitHub</a>.</p>
+    </div>
+
+    <p class="closing">So MSSP recovers the practical promise of principled scaling for MoEs: monotonic improvement and hyperparameter transfer across scaling paths.</p>
+
+
+
+    <h2 id="limits-detail">Appendix: dynamical mean-field limits under MSSP</h2>
+
+    <p>Here, we describe the limiting dynamics under MSSP along the three canonical paths in more detail. On each path, we derive them with dynamical mean-field theory, building on the framework that Blake Bordelon and Cengiz Pehlevan developed for scaling the width <span class="cite cites">[<a class="cn" href="#r-dmft">19</a>]</span>. In each figure, the star (★) marks the typical draw that describes a population.</p>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-20">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/limit-few-large.png" width="1300" height="710" alt="The limit with few large experts: the residual stream, described by a typical coordinate, linked through kernels to the experts, with one process per expert describing a typical neuron of its hidden layer, and a router with M deterministic logits.">
+      <figcaption><b>Figure 27.</b> Few large experts: a finite-expert mean-field limit, closest to width scaling in dense networks.</figcaption>
+    </figure>
+
+    <p>We start with <span class="k">few large experts</span>, where the width goes to infinity at fixed granularity, so that the expert width grows with it, but the number of experts is kept fixed. The limiting dynamics on this path are most similar to just scaling the width in dense networks. They exhibit a finite-expert mean-field factorization (<a class="xref" href="#fig-20">Figure&nbsp;27</a>). The residual stream is described by the dynamics of one typical coordinate, which follows a global single-site stochastic process. Since the number of experts is finite, we also get one expert-local process for each expert, describing a typical neuron of its hidden layer. The router logits become deterministic.</p>
+    </div>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-left" id="fig-21">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/limit-many-fine.png" width="1300" height="715" alt="The limit with many fine-grained experts: the residual stream, described by a typical coordinate, linked through kernels to the experts, described by a typical expert with its router state; its hidden layer, of fixed width, remains a finite random vector.">
+      <figcaption><b>Figure 28.</b> Many fine-grained experts: the experts admit a mean-field description, and the hidden layer of each expert stays finite.</figcaption>
+    </figure>
+
+    <p>With <span class="k fine">many fine-grained experts</span>, the number of experts grows with the width, while the hidden width of each expert stays fixed. Since the number of experts goes to infinity, we now also get a mean-field description of the experts (<a class="xref" href="#fig-21">Figure&nbsp;28</a>). So we no longer track each expert individually. Instead, the network is described by only two processes: a global process for the residual stream, as before, and an expert/router process, which describes one typical expert together with its router state. Since the hidden width of each expert stays fixed, the hidden neurons of the typical expert stay explicit, as a finite random vector, and their correlations within the expert stay random.</p>
+    </div>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-22">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/limit-many-large-mssp.png" width="1300" height="987" alt="The limit under MSSP with many large experts: the residual stream, described by a typical coordinate, linked through kernels to the shared fields, which come from the shared initialization and factorize over their coordinates; given them, the experts, described by a typical expert with its router state; given the shared fields and its router state, its hidden layer, described by a typical neuron.">
+      <figcaption><b>Figure 29.</b> Many large experts: the shared initialization couples the experts through shared fields, which gives a four-level conditional mean-field hierarchy.</figcaption>
+    </figure>
+
+    <p>Finally, with <span class="k large">many large experts</span>, the width and the number of experts grow proportionally at fixed granularity and sparsity, so the expert width grows as well, and MSSP shares the initialization of the experts. Now the hidden layer of an expert is no longer a finite vector, and since the experts start from the same weights, they stay coupled. This coupling is captured by shared fields, the expert-averaged fields of the hidden layer, whose coordinates behave like i.i.d. draws from a shared single-site process. Conditionally on these shared fields, the experts, together with their router states, admit a mean-field description. And conditionally on the shared fields and its router state, the hidden neurons of an expert behave like i.i.d. draws from a single-site process. So the limit is a four-level conditional mean-field hierarchy (<a class="xref" href="#fig-22">Figure&nbsp;29</a>), and the levels form a closed, self-consistent system.</p>
+    </div>
+
+    <h3 class="navy"><span class="h3t">Top-<i>K</i> routing in the limit</span></h3>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-left" id="fig-23">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/topk-limit.png" width="1300" height="948" alt="Top-K routing in the limit. Few experts: a bar chart of the M router logits, the top-K highlighted; soft routing collapses the experts, top-K stays explicit and a random bias b(0) breaks the symmetry. Many experts: the density of router scores with the top fraction ρ = K/M above the threshold τ shaded; (1/M) Σ 1{ψ_i > τ} = ρ converges to P(ψ > τ) = ρ.">
+      <figcaption><b>Figure 30.</b> Top-<i>K</i> routing in the limit, with few experts (top) and with many experts (bottom).</figcaption>
+    </figure>
+
+    <p>With few experts, the router logits are deterministic. Under soft routing, routing is then uniform at initialization by symmetry, so the experts remain statistically identical, routing stays uniform throughout training, and the experts never specialize. Under top-<i>K</i> routing with a random router bias, top-<i>K</i> stays explicit over the <i>M</i> router logits, and the bias breaks the symmetry, which allows the experts to differentiate (<a class="xref" href="#fig-23">Figure&nbsp;30</a>).</p>
+
+    <p>With many experts, top-<i>K</i> routing becomes a quantile threshold. At finite <i>M</i>, choosing the top <i>K</i> experts is the same as choosing a threshold such that exactly a fraction <i>ρ</i> = <i>K</i>/<i>M</i> of the scores lies above it. As <i>M</i> goes to infinity, this fraction becomes the probability that the score of a typical expert exceeds the threshold, so the threshold is the (1&nbsp;−&nbsp;<i>ρ</i>)-quantile of the score distribution. Each expert just compares its own score with this threshold. This decouples the experts, and the threshold itself is determined self-consistently.</p>
+    </div>
+
+    <h3 id="general-limit"><span class="h3t">The general limit under MSSP</span></h3>
+
+    <div class="floatrow">
+    <figure class="sidefig fl-right" id="fig-24">
+      <img src="/assets/projects/2026_scaling-moe/blog/img/limit-general.png" width="1300" height="1263" alt="The general limit under MSSP along arbitrary scaling paths with fixed sparsity: the residual stream, described by a typical coordinate, linked through kernels to the groups, described by a typical group; within a group, the group's shared fields; given them, the experts in the group, described by a typical expert with its router state; given the shared fields and its router state, its hidden layer, described by a typical neuron.">
+      <figcaption><b>Figure 31.</b> The general limit under MSSP, for arbitrary scaling paths with fixed sparsity: a five-level conditional mean-field hierarchy.</figcaption>
+    </figure>
+
+    <p>Beyond the canonical paths, we derived the limiting dynamics under MSSP along arbitrary scaling paths with fixed sparsity, and formally verified that it indeed satisfies the maximal scale stability desiderata along each of them. In general, the limiting dynamics under MSSP admit a <span class="k">five-level conditional mean-field hierarchy</span> (<a class="xref" href="#fig-24">Figure&nbsp;31</a>). As before, the residual stream is described by the dynamics of one typical coordinate. The groups themselves also admit a mean-field description. Within each group, the experts start from the same weights, so they stay coupled, and this coupling is captured by the group’s shared fields, which themselves factorize over their coordinates. Conditionally on these shared fields, the experts in the group, together with their router states, admit a mean-field description. And conditionally on everything above, the hidden neurons in each expert also admit a mean-field description. Again, the levels form a closed, self-consistent system. We derive this limit whenever a fixed fraction of the experts is active.</p>
+    </div>
+
+    <p class="back"><a href="#limits">Back to the approach</a></p>
+
+
+    <h2 id="mup-appendix">Appendix: <span class="nt">μ</span>P for MoEs along the canonical paths</h2>
+
+    <p>For completeness, <a class="xref" href="#mup-table">Table&nbsp;2</a> lists μP for MoEs along the three canonical paths, as derived in <a href="#mup-moe">the μP section</a>. As shown above, <span class="k">μP falls short when the number of experts grows</span>, so for training, we recommend MSSP (<a class="xref" href="#mssp-table">Table&nbsp;1</a>) instead.</p>
+
+    <figure class="xtfig" id="mup-table">
+      <div class="tblwrap">
+        <table class="tbl">
+          <thead>
+          <tr><th scope="col">Weight</th><th scope="col">Few large experts<span class="rg"><i>N</i> grows<br><i>M</i>, <i>G</i>, <i>ρ</i> fixed</span></th><th scope="col">Many fine-grained experts<span class="rg"><i>N</i>, <i>M</i>, <i>G</i> co-scale<br><i>ρ</i> fixed</span></th><th scope="col">Many large experts<span class="rg"><i>N</i>, <i>M</i> co-scale<br><i>G</i>, <i>ρ</i> fixed</span></th></tr>
+          </thead>
+          <tbody>
+          <tr class="grp"><td colspan="4">Initialization (standard deviation)</td></tr>
+          <tr><td>Router</td><td><i>N</i><sup>−1</sup></td><td><i>N</i><sup>−1/2</sup></td><td><i>N</i><sup>−1/2</sup></td></tr>
+          <tr><td>Expert in</td><td><i>N</i><sup>−1/2</sup></td><td><i>N</i><sup>−1/2</sup></td><td><i>N</i><sup>−1/2</sup></td></tr>
+          <tr><td>Expert out</td><td><i>G</i><sup>1/2</sup><i>N</i><sup>−1/2</sup></td><td><i>G</i><sup>1/2</sup><i>N</i><sup>−1/2</sup></td><td><i>G</i><sup>1/2</sup><i>N</i><sup>−1/2</sup></td></tr>
+          <tr class="grp"><td colspan="4">SGD learning rate</td></tr>
+          <tr><td>Router</td><td><i>N</i><sup>−1</sup></td><td><i>M</i> <i>N</i><sup>−1</sup></td><td>1</td></tr>
+          <tr><td>Expert in</td><td>1</td><td><i>M</i> <i>N</i><sup>−1</sup></td><td><i>M</i></td></tr>
+          <tr><td>Expert out</td><td>1</td><td><i>M</i> <i>N</i></td><td><i>M</i></td></tr>
+          <tr class="grp"><td colspan="4">Adam learning rate</td></tr>
+          <tr><td>Router, expert in, expert out</td><td colspan="3">(fan-in)<sup>−1</sup></td></tr>
+          <tr class="grp"><td colspan="4">Adam <span class="nc">ε</span></td></tr>
+          <tr><td>Router</td><td><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td></tr>
+          <tr><td>Expert in</td><td><i>N</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>N</i><sup>−1</sup><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td></tr>
+          <tr><td>Expert out</td><td><i>N</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>N</i><sup>−1</sup><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td><td><i>N</i><sup>−1</sup><i>M</i><sup>−1</sup><i>L</i><sup>−1</sup></td></tr>
+          <tr class="grp"><td colspan="4">Muon learning rate</td></tr>
+          <tr><td>Router, expert in, expert out</td><td colspan="3">(fan-out/fan-in)<sup>1/2</sup></td></tr>
+          <tr class="grp"><td colspan="4">Block</td></tr>
+          <tr><td>Aggregation</td><td colspan="3"><i>K</i><sup>−1</sup></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figcaption><b>Table 2.</b> μP for MoEs along the three canonical scaling paths, for SGD, Adam, and Muon. It differs from MSSP (<a class="xref" href="#mssp-table">Table&nbsp;1</a>) only in the router initialization with few large experts, the initialization of the expert outputs with many fine-grained experts, and the shared initialization with many large experts. The aggregation exponent is <i>α</i> = 1 for sigmoid routers, and all other weights follow μP.</figcaption>
+    </figure>
+
+
+    <section class="refs" aria-label="References">
+      <h2>References</h2>
+      <ol>
+        <li id="r-switch">W. Fedus, B. Zoph, and N. Shazeer. Switch Transformers: scaling to trillion parameter models with simple and efficient sparsity. JMLR, 2022. <a href="https://arxiv.org/abs/2101.03961" target="_blank" rel="noopener">arXiv:2101.03961</a>.</li>
+        <li id="r-stmoe">B. Zoph et&nbsp;al. ST-MoE: designing stable and transferable sparse expert models. <a href="https://arxiv.org/abs/2202.08906" target="_blank" rel="noopener">arXiv:2202.08906</a>, 2022.</li>
+        <li id="r-clark">A. Clark et&nbsp;al. Unified scaling laws for routed language models. ICML, 2022. <a href="https://arxiv.org/abs/2202.01169" target="_blank" rel="noopener">arXiv:2202.01169</a>.</li>
+        <li id="r-gran">J. Krajewski et&nbsp;al. Scaling laws for fine-grained mixture of experts. <a href="https://arxiv.org/abs/2402.07871" target="_blank" rel="noopener">arXiv:2402.07871</a>, 2024.</li>
+        <li id="r-sparse">S. Abnar et&nbsp;al. Parameters vs FLOPs: scaling laws for optimal sparsity for mixture-of-experts language models. ICML, 2025. <a href="https://arxiv.org/abs/2501.12370" target="_blank" rel="noopener">arXiv:2501.12370</a>.</li>
+        <li id="r-dsv3">DeepSeek-AI. DeepSeek-V3 technical report. <a href="https://arxiv.org/abs/2412.19437" target="_blank" rel="noopener">arXiv:2412.19437</a>, 2024.</li>
+        <li id="r-qwen3">Qwen Team. Qwen3 technical report. <a href="https://arxiv.org/abs/2505.09388" target="_blank" rel="noopener">arXiv:2505.09388</a>, 2025.</li>
+        <li id="r-kimik2">Kimi Team. Kimi K2: open agentic intelligence. <a href="https://arxiv.org/abs/2507.20534" target="_blank" rel="noopener">arXiv:2507.20534</a>, 2025.</li>
+        <li id="r-glm45">GLM-4.5 Team. GLM-4.5: agentic, reasoning, and coding (ARC) foundation models. <a href="https://arxiv.org/abs/2508.06471" target="_blank" rel="noopener">arXiv:2508.06471</a>, 2025.</li>
+        <li id="r-gptoss">OpenAI. gpt-oss-120b &amp; gpt-oss-20b model card. <a href="https://arxiv.org/abs/2508.10925" target="_blank" rel="noopener">arXiv:2508.10925</a>, 2025.</li>
+        <li id="r-gpt4">D. Patel and G. Wong. GPT-4 architecture, infrastructure, training dataset, costs, vision, MoE. SemiAnalysis (newsletter), 2023. <a href="https://newsletter.semianalysis.com/p/gpt-4-architecture-infrastructure" target="_blank" rel="noopener">newsletter.semianalysis.com</a>. Unconfirmed by OpenAI.</li>
+        <li id="r-tp4">G. Yang and E. J. Hu. Feature learning in infinite-width neural networks. ICML, 2021. <a href="https://arxiv.org/abs/2011.14522" target="_blank" rel="noopener">arXiv:2011.14522</a>.</li>
+        <li id="r-tp5">G. Yang et&nbsp;al. Tensor Programs V: tuning large neural networks via zero-shot hyperparameter transfer. <a href="https://arxiv.org/abs/2203.03466" target="_blank" rel="noopener">arXiv:2203.03466</a>, 2022.</li>
+        <li id="r-vyas">N. Vyas et&nbsp;al. Feature-learning networks are consistent across widths at realistic scales. NeurIPS, 2023. <a href="https://arxiv.org/abs/2305.18411" target="_blank" rel="noopener">arXiv:2305.18411</a>.</li>
+        <li id="r-spectral">G. Yang, J. B. Simon, and J. Bernstein. A spectral condition for feature learning. <a href="https://arxiv.org/abs/2310.17813" target="_blank" rel="noopener">arXiv:2310.17813</a>, 2023.</li>
+        <li id="r-ssm">L. Chennuru Vankadara*, J. Xu*, M. Haas, and V. Cevher. On feature learning in structured state space models. NeurIPS, 2024. <a href="https://arxiv.org/abs/2407.07279" target="_blank" rel="noopener">arXiv:2407.07279</a>.</li>
+        <li id="r-mup2">M. Haas, J. Xu, V. Cevher, and L. Chennuru Vankadara. μP²: effective sharpness aware minimization requires layerwise perturbation scaling. NeurIPS, 2024. <a href="https://arxiv.org/abs/2411.00075" target="_blank" rel="noopener">arXiv:2411.00075</a>.</li>
+        <li id="r-tp4b">G. Yang and E. Littwin. Tensor Programs IVb: adaptive optimization in the infinite-width limit. <a href="https://arxiv.org/abs/2308.01814" target="_blank" rel="noopener">arXiv:2308.01814</a>, 2023.</li>
+        <li id="r-dmft">B. Bordelon and C. Pehlevan. Self-consistent dynamical field theory of kernel evolution in wide neural networks. NeurIPS, 2022. <a href="https://arxiv.org/abs/2205.09653" target="_blank" rel="noopener">arXiv:2205.09653</a>.</li>
+        <li id="r-bordelon">B. Bordelon, L. Noci, M. B. Li, B. Hanin, and C. Pehlevan. Depthwise hyperparameter transfer in residual networks: dynamics and scaling limit. ICLR, 2024. <a href="https://arxiv.org/abs/2309.16620" target="_blank" rel="noopener">arXiv:2309.16620</a>.</li>
+        <li id="r-dey">N. Dey et&nbsp;al. Don’t be lazy: CompleteP enables compute-efficient deep transformers. <a href="https://arxiv.org/abs/2505.01618" target="_blank" rel="noopener">arXiv:2505.01618</a>, 2025.</li>
+        <li id="r-qb">J. Su. Travels in MoE 6: promoting load balance via optimal assignment. Scientific Spaces (blog post), 2026.</li>
+        <li id="r-wang">L. Wang, H. Gao, C. Zhao, X. Sun, and D. Dai. Auxiliary-loss-free load balancing strategy for mixture-of-experts. <a href="https://arxiv.org/abs/2408.15664" target="_blank" rel="noopener">arXiv:2408.15664</a>, 2024.</li>
+        <li id="r-umup">C. Blake et&nbsp;al. u-μP: the unit-scaled maximal update parametrization. ICLR, 2025. <a href="https://arxiv.org/abs/2407.17465" target="_blank" rel="noopener">arXiv:2407.17465</a>.</li>
+        <li id="r-ludz">J. Ludziejewski et&nbsp;al. Joint MoE scaling laws: mixture of experts can be memory efficient. ICML, 2025. <a href="https://arxiv.org/abs/2502.05172" target="_blank" rel="noopener">arXiv:2502.05172</a>.</li>
+        <li id="r-tian25">C. Tian et&nbsp;al. Towards greater leverage: scaling laws for efficient mixture-of-experts language models. ICLR, 2026. <a href="https://arxiv.org/abs/2507.17702" target="_blank" rel="noopener">arXiv:2507.17702</a>.</li>
+        <li id="r-li26">M. Li et&nbsp;al. Slicing and dicing: configuring optimal mixtures of experts. <a href="https://arxiv.org/abs/2605.11689" target="_blank" rel="noopener">arXiv:2605.11689</a>, 2026.</li>
+        <li id="r-tian26">C. Tian et&nbsp;al. Hyperparameter scaling laws across MoE sparsity. <a href="https://arxiv.org/abs/2609.08690" target="_blank" rel="noopener">arXiv:2609.08690</a>, 2026.</li>
+        <li id="r-dsmoe">D. Dai et&nbsp;al. DeepSeekMoE: towards ultimate expert specialization in mixture-of-experts language models. ACL, 2024. <a href="https://arxiv.org/abs/2401.06066" target="_blank" rel="noopener">arXiv:2401.06066</a>.</li>
+        <li id="r-ours">L. Chennuru Vankadara*, M. Haas*, L. Hayward, S. Bordt, and A. Breccia. How to scale mixture-of-experts: from μP to the maximally scale-stable parameterization. NeurIPS, 2026. <a href="https://arxiv.org/abs/2605.14200" target="_blank" rel="noopener">arXiv:2605.14200</a>.</li>
+      </ol>
+    </section>
+
+    <section class="refs bibsec" aria-label="Citation">
+      <h2 id="citation">Citation</h2>
+      <div class="bib">
+        <button class="bibcopy" type="button" aria-label="Copy the BibTeX entry">Copy</button>
+<pre><code id="bibtex">@article{vankadara2026mssp,
+  title   = {How to Scale Mixture-of-Experts: From {$\mu$}P to the
+             Maximally Scale-Stable Parameterization},
+  author  = {Chennuru Vankadara, Leena and Haas, Moritz and Hayward, Luke
+             and Bordt, Sebastian and Breccia, Alessandro},
+  journal = {arXiv preprint arXiv:2605.14200},
+  year    = {2026}
+}</code></pre>
+      </div>
+    </section>
+    <script>
+    (function () {
+      var b = document.querySelector('.bibcopy'), c = document.getElementById('bibtex');
+      if (!b || !c) return;
+      function done(ok) { b.textContent = ok ? 'Copied' : 'Select and copy'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
+      function fallback() {
+        var r = document.createRange(); r.selectNodeContents(c);
+        var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+        var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+        done(ok);
+      }
+      b.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(c.textContent).then(function () { done(true); }, fallback);
+        else fallback();
+      });
+    })();
+    </script>
+  </article>
+</main>
+
+<script>
+(function () {
+  var SHORT = { space: 'The MoE scaling space', mup: 'μ-desiderata and μP', limits: 'Approach', fails: 'μP falls short', mssp: 'MSSP', practice: 'Using MSSP in practice', 'mup-appendix': 'Appendix: μP for MoEs', 'limits-detail': 'Appendix: DMFT limits', refs: 'References' };
+  var SUB = [[/^Scaling axes/, 'Scaling axes and paths'], [/^Three canonical/, 'Canonical paths'], [/^μ-desiderata for/, 'μ-desiderata'], [/^Practical benefits/, 'Benefits of μP'], [/^μP for MoEs/, 'μP for MoEs'], [/^MSSP on the canonical/, 'Canonical paths'], [/^MSSP recovers/, 'Monotonic improvement and HP transfer'], [/^MSSP along arbitrary/, 'Arbitrary scaling paths'], [/^Increasing sparsity/, 'Increasing sparsity'], [/^Scaling depth/, 'Depth'], [/^Top-K routing/, 'Top-<i>K</i> routing'], [/^The general limit/, 'General limit']];
+  var art = document.querySelector('article.post'), list = document.getElementById('tocl'), mlist = document.getElementById('tocml'), nav = document.getElementById('toc'), tldr = document.querySelector('.tldr');
+  if (!art || !list) return;
+  var refsH = art.querySelector('.refs h2'); if (refsH && !refsH.id) refsH.id = 'refs';
+  function slug(t) { return 'h-' + t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+  function sub(text, h) { for (var i = 0; i < SUB.length; i++) if (SUB[i][0].test(text)) return SUB[i][1]; var t = h.querySelector('.h3t'); return (t ? t.innerHTML : h.innerHTML).replace(/<\/?u>/g, ''); }
+  var items = [], cur = null;
+  [].slice.call(art.querySelectorAll('h2, h3')).forEach(function (h) {
+    var text = h.textContent.replace(/\s+/g, ' ').trim();
+    if (!h.id) h.id = slug(text);
+    var a = document.createElement('a'); a.href = '#' + h.id;
+    var li = document.createElement('li'); li.appendChild(a);
+    if (h.tagName === 'H2') {
+      a.textContent = SHORT[h.id] || text;
+      var ol = document.createElement('ol'); li.appendChild(ol); list.appendChild(li);
+      cur = { li: li, a: a, sub: ol };
+      items.push({ h: h, a: a, li: li, parent: null });
+      var ml = document.createElement('li'), ma = document.createElement('a'); ma.href = a.href; ma.textContent = a.textContent; ml.appendChild(ma); mlist.appendChild(ml);
+    } else if (cur) {
+      a.innerHTML = sub(text, h);
+      cur.sub.appendChild(li);
+      items.push({ h: h, a: a, li: cur.li, parent: cur.a });
+    }
+  });
+  [].forEach.call(list.querySelectorAll('ol'), function (o) { if (!o.children.length) o.remove(); });
+  var ticking = false;
+  function update() {
+    ticking = false;
+    if (nav && tldr) nav.classList.toggle('show', tldr.getBoundingClientRect().bottom < 0);
+    var y = window.innerHeight * 0.3, act = null;
+    for (var i = 0; i < items.length; i++) { if (items[i].h.getBoundingClientRect().top <= y) act = items[i]; else break; }
+    items.forEach(function (it) { it.a.classList.remove('on'); it.li.classList.remove('open'); });
+    if (!act) { if (items[0]) items[0].li.classList.add('open'); return; }
+    act.a.classList.add('on'); act.li.classList.add('open');
+    if (act.parent) act.parent.classList.add('on');
+  }
+  window.addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
+  window.addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>
+{% endraw %}
