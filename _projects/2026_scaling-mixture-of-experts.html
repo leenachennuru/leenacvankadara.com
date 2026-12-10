@@ -477,8 +477,8 @@ subtitle: From μP to the Maximally Scale-Stable Parameterization
   <section class="tldr" aria-label="TL;DR">
     <span class="lab">TL;DR</span>
     <ul>
-      <li>We show that the <b>principles of μP fall short of their practical promise for MoEs</b>: larger models can perform worse, and optimal hyperparameters can shift with scale.</li>
-      <li>We propose <b>MSSP: a complete scaling prescription in width, depth, number of experts, granularity, and sparsity</b>, for SGD, Adam, and Muon, which keeps every contribution to the training dynamics stable as models grow along <b>arbitrary MoE co-scaling paths</b>.</li>
+      <li>We show that the <b>principles of μP fall short of their practical promise for MoEs</b>: larger models can perform worse, and optimal hyperparameters can shift with scale. We trace these shortcomings to scale-dependent contributions in the dynamics.</li>
+      <li>By generalizing the underlying principles, we propose <b>MSSP: a complete scaling prescription in width, depth, number of experts, granularity, and sparsity</b>, for SGD, Adam, and Muon, which keeps every contribution to the training dynamics stable as models grow along <b>arbitrary MoE co-scaling paths</b>.</li>
       <li>Under MSSP, hyperparameters tuned once at small scale <b>transfer</b> to large scale, and performance <b>improves monotonically</b> with scale.</li>
       <li>MSSP, tuned once at small scale, <b>outperforms standard scaling</b>, even when the learning rate of standard scaling is retuned at every scale, and the performance gap grows with model size.</li>
       <li>We characterize the limiting dynamics under MSSP along arbitrary scaling paths with fixed sparsity using <b>dynamical mean-field theory</b>, and identify the scaling paths that lead to degenerate dynamics.</li>
